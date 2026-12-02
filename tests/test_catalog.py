@@ -11,9 +11,14 @@ from ytmusic_local.catalog import (
     Artist,
     ArtistRef,
     Catalog,
+    Charts,
+    Explore,
     Json,
+    Mood,
     NotFound,
+    Playlist,
     Release,
+    Section,
     Song,
 )
 
@@ -246,3 +251,57 @@ def test_search_artists_albums_and_playlists() -> None:
     assert [(p.playlist_id, p.owner) for p in catalog.search_playlists("disney", 5)] == [
         ("PLdisney", "Jim Music")
     ]
+
+
+def test_explore_lists_the_moods_and_genres_by_section() -> None:
+    moods = {
+        "Humeurs et moments": [{"title": "Sommeil", "params": "ggMPOg1"}],
+        "Genres": [{"title": "Rap français", "params": "ggMPOg2"}],
+    }
+    explore = Explore(FakeYTMusic(moods=moods))
+
+    assert explore.sections() == [
+        Section("Humeurs et moments", (Mood("Sommeil", "ggMPOg1"),)),
+        Section("Genres", (Mood("Rap français", "ggMPOg2"),)),
+    ]
+
+
+def test_explore_out_of_reach_is_not_found() -> None:
+    with pytest.raises(NotFound):
+        Explore(FakeYTMusic()).sections()
+
+
+def test_mood_playlists_have_their_title_description_and_a_large_cover() -> None:
+    playlist = {
+        "title": "Berceuses",
+        "playlistId": "RDCLAK5uy_abc",
+        "thumbnails": THUMBS,
+        "description": "Pour s'endormir",
+    }
+    explore = Explore(FakeYTMusic(mood_playlists={"ggMPOg1": [playlist]}))
+
+    assert explore.mood_playlists("ggMPOg1") == [
+        Playlist("RDCLAK5uy_abc", "Berceuses", thumbnail=COVER, description="Pour s'endormir")
+    ]
+
+
+def test_a_mood_youtube_music_fails_to_read_is_not_found() -> None:
+    with pytest.raises(NotFound):
+        Explore(FakeYTMusic()).mood_playlists("ggMPOg3")
+
+
+def test_charts_have_the_top_video_playlists_and_artists_of_the_country() -> None:
+    charts = {
+        "videos": [
+            {"title": "Top 100 France", "playlistId": "PL4fGSI1pDJn5", "thumbnails": THUMBS}
+        ],
+        "artists": [
+            {"title": "Ninho", "browseId": "UCoxsSrsAg3_DqsRsc1OvhBQ", "thumbnails": THUMBS}
+        ],
+    }
+    explore = Explore(FakeYTMusic(charts=charts))
+
+    assert explore.charts() == Charts(
+        playlists=(Playlist("PL4fGSI1pDJn5", "Top 100 France", thumbnail=COVER),),
+        artists=(Artist("UCoxsSrsAg3_DqsRsc1OvhBQ", "Ninho", COVER),),
+    )

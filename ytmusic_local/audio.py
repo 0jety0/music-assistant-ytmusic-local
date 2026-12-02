@@ -69,14 +69,16 @@ class AudioCache:
         self.downloads = root / ".downloads"
         self._max_bytes = max_bytes
 
-    def get(self, video_id: str) -> CachedAudio | None:
+    def get(self, video_id: str, touch: bool = True) -> CachedAudio | None:
+        """The cached song; touch=False: a lookup that does not count as a play."""
         entry = self._entry(video_id)
         try:
             meta = json.loads((entry / _SIDECAR).read_text(encoding="utf-8"))
             path = entry / meta["audio_file"]
             if path.stat().st_size == 0:
                 return None
-            os.utime(entry / _SIDECAR)
+            if touch:
+                os.utime(entry / _SIDECAR)
         except (OSError, ValueError, KeyError):  # not cached, or a broken entry
             return None
         return _cached_audio(video_id, path, meta)
@@ -230,7 +232,8 @@ class AudioSource:
         """Download these songs one at a time, so as not to hammer YouTube; failures are skipped."""
         for video_id in video_ids:
             try:
-                await self.get(video_id)
+                if not await asyncio.to_thread(self.cache.get, video_id, False):
+                    await self.get(video_id)
             except Exception as err:  # noqa: BLE001 - one failed song must not stop the others
                 _LOGGER.debug("Download of %s skipped: %s", video_id, err)
 

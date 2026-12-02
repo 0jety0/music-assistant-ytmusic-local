@@ -77,6 +77,20 @@ def test_download_in_turn_fetches_one_song_at_a_time_and_skips_unavailable_ones(
     assert youtube.most_running == 1
 
 
+def test_download_in_turn_leaves_cached_songs_as_they_are(
+    source: AudioSource, youtube: FakeYouTube
+) -> None:
+    # A song's last play is its metadata.json time: a prefetch must not count as one.
+    asyncio.run(source.get(VIDEO))
+    sidecar = source.cache.root / VIDEO / "metadata.json"
+    os.utime(sidecar, (1_000_000, 1_000_000))
+
+    asyncio.run(source.download_in_turn([VIDEO]))
+
+    assert sidecar.stat().st_mtime == 1_000_000
+    assert youtube.extractions == 1
+
+
 def test_a_failed_extraction_is_tried_once_more(source: AudioSource, youtube: FakeYouTube) -> None:
     youtube.failures = 1
 

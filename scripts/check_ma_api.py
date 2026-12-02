@@ -28,7 +28,7 @@ from music_assistant.mass import MusicAssistant
 from music_assistant.models.music_provider import MusicProvider
 from music_assistant_models.config_entries import ConfigActionResult
 from music_assistant_models.enums import EventType, PlaybackState, ProviderFeature
-from music_assistant_models.media_items import MediaItemImage, RecommendationFolder
+from music_assistant_models.media_items import BrowseFolder, MediaItemImage, RecommendationFolder
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem
 
@@ -51,6 +51,7 @@ METHODS = {
         "handle_config_action",
         "get_recommendations",
         "get_recommendation_items",
+        "browse",
         "get_similar_tracks",
         "library_add",
         "library_remove",
@@ -59,6 +60,7 @@ METHODS = {
 # Fields read or written by the provider.
 FIELDS = {
     RecommendationFolder: ["item_id", "name", "subtitle", "icon", "provider"],
+    BrowseFolder: ["item_id", "name", "provider", "path"],
     MediaItemImage: ["path", "provider", "remotely_accessible"],
     PlayerQueue: ["queue_id", "current_index", "state"],
     QueueItem: ["queue_item_id", "media_item"],
@@ -71,6 +73,7 @@ FEATURES = [
     "ARTIST_TOPTRACKS",
     "SIMILAR_TRACKS",
     "RECOMMENDATIONS",
+    "BROWSE",
     "LIBRARY_PLAYLISTS_EDIT",
 ]
 

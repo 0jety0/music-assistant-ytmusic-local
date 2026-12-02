@@ -18,6 +18,7 @@ SUPPORTED_FEATURES = {
     ProviderFeature.ARTIST_TOPTRACKS,
     ProviderFeature.SIMILAR_TRACKS,
     ProviderFeature.RECOMMENDATIONS,  # Discover rows
+    ProviderFeature.BROWSE,  # YouTube Music's Explore page: moods, genres, charts
     ProviderFeature.LIBRARY_PLAYLISTS_EDIT,  # ♥ on a playlist imports it
 }
 

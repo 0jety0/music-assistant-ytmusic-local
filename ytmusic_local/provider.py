@@ -5,6 +5,7 @@ Reads YouTube Music through catalog.Catalog and plays songs from audio.AudioSour
 - ♥ on a playlist: imported once into the library (playlist_import);
 - "Remove from library" on a local file: moved to the trash (library_trash);
 - Discover rows from the songs heard lately (discover);
+- YouTube Music's Explore page (moods, genres, charts) in Browse and in two Discover rows;
 - library images pointing to moved files removed every hour (library_images).
 """
 
@@ -14,7 +15,7 @@ import asyncio
 import importlib
 import os
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,10 @@ from music_assistant_models.media_items import (
     Album,
     Artist,
     AudioFormat,
+    BrowseFolder,
+    ItemMapping,
     MediaItemImage,
+    MediaItemType,
     Playlist,
     RecommendationFolder,
     SearchResults,
@@ -47,9 +51,9 @@ from music_assistant_models.streamdetails import StreamDetails
 
 from . import config
 from .audio import AudioCache, AudioSource, AudioUnavailable
-from .catalog import LOCATION, Catalog, NotFound, Song
+from .catalog import LOCATION, Catalog, Explore, NotFound, Song
 from .discover import Library, normalize, pick_seeds, rank, same_song, song_key, with_heard
-from .items import Items
+from .items import EXPLORE, Items, explore_target
 from .library_export import LibraryFolder
 from .library_images import without_missing_images
 from .library_trash import move_to_trash, purge_trash, remove_from_playlists
@@ -75,6 +79,14 @@ DISCOVER_ROWS = {
         "Proches de ce que tu écoutes",
         "mdi-account-music-outline",
     ),
+}
+# YouTube Music's Explore page: two Discover rows (Browse lists them too) and, in Browse, its
+# moods and genres (paths: items.EXPLORE). Asked in French: titles only, the catalog asks for
+# no language (see catalog.LOCATION).
+EXPLORE_LANGUAGE = "fr"
+EXPLORE_ROWS = {
+    "explore_moods": ("Humeurs et moments", "Playlists de YouTube Music", "mdi-weather-night"),
+    "explore_charts": ("Classements France", "Clips et artistes du moment", "mdi-chart-line"),
 }
 IMAGES_CLEANUP_DELAY = 120  # seconds after start, then every IMAGES_CLEANUP_INTERVAL
 IMAGES_CLEANUP_INTERVAL = 3600
@@ -106,6 +118,7 @@ class YTMusicLocalProvider(MusicProvider):
         yt_dlp = await self._load_yt_dlp()
         ytmusicapi = await asyncio.to_thread(importlib.import_module, "ytmusicapi")
         self._catalog = Catalog(ytmusicapi.YTMusic(location=LOCATION))
+        self._explore = Explore(ytmusicapi.YTMusic(location=LOCATION, language=EXPLORE_LANGUAGE))
         self._items = Items(self.domain, self.instance_id)
         cache = AudioCache(self._cache_dir(), self._cache_max_bytes())
         await asyncio.to_thread(cache.root.mkdir, parents=True, exist_ok=True)
@@ -471,6 +484,66 @@ class YTMusicLocalProvider(MusicProvider):
                 return images[:1]
         return []
 
+    # --- Browse: YouTube Music's Explore page ---
+
+    async def browse(self, path: str) -> Sequence[MediaItemType | ItemMapping | BrowseFolder]:
+        """Music Assistant's own folders (the Discover rows), plus the moods and genres."""
+        kind = path.split("://", 1)[1].split("/", 1)[0]
+        if kind == EXPLORE:
+            section, params = explore_target(path)
+            if params is not None:
+                return await self._explore_or_nothing(self._mood_playlists, params)
+            if section is not None:
+                return await self._explore_or_nothing(self._mood_folders, section)
+            return await self._explore_or_nothing(self._section_folders)
+        items = await super().browse(path)
+        if kind:
+            return items
+        return [*items, self._items.folder(EXPLORE, "Humeurs et genres")]
+
+    async def _explore_or_nothing[**P, T](
+        self, read: Callable[P, Coroutine[Any, Any, list[T]]], *args: P.args, **kwargs: P.kwargs
+    ) -> list[T]:
+        """An Explore list, empty when YouTube Music fails it (some genres, network)."""
+        try:
+            return await read(*args, **kwargs)
+        except MediaNotFoundError as err:
+            self.logger.debug("Explore: %s", err)
+            return []
+
+    # Cached as lists of one Music Assistant type: the cache rebuilds them from the return type.
+    @use_cache(DAY)
+    async def _section_folders(self) -> list[BrowseFolder]:
+        sections = await self._read(self._explore.sections)
+        return [
+            self._items.section_folder(number, section) for number, section in enumerate(sections)
+        ]
+
+    @use_cache(DAY)
+    async def _mood_folders(self, section: int) -> list[BrowseFolder]:
+        sections = await self._read(self._explore.sections)
+        moods = sections[section].moods if section < len(sections) else ()
+        return [self._items.mood_folder(section, mood) for mood in moods]
+
+    @use_cache(DAY)
+    async def _mood_playlists(self, params: str) -> list[Playlist]:
+        playlists = await self._read(self._explore.mood_playlists, params)
+        return [self._items.playlist(playlist) for playlist in playlists]
+
+    async def _charts(self) -> list[Playlist | Artist]:
+        """The top music video playlists of the country, then its artists of the moment."""
+        return [*await self._chart_playlists(), *await self._chart_artists()]
+
+    @use_cache(DAY)
+    async def _chart_playlists(self) -> list[Playlist]:
+        charts = await self._read(self._explore.charts)
+        return [self._items.playlist(playlist) for playlist in charts.playlists]
+
+    @use_cache(DAY)
+    async def _chart_artists(self) -> list[Artist]:
+        charts = await self._read(self._explore.charts)
+        return [self._items.artist(artist) for artist in charts.artists]
+
     # --- Discover rows ---
 
     async def get_recommendations(self) -> list[RecommendationFolder]:
@@ -478,11 +551,17 @@ class YTMusicLocalProvider(MusicProvider):
             RecommendationFolder(
                 item_id=item_id, name=name, subtitle=subtitle, icon=icon, provider=self.instance_id
             )
-            for item_id, (name, subtitle, icon) in DISCOVER_ROWS.items()
+            for item_id, (name, subtitle, icon) in (DISCOVER_ROWS | EXPLORE_ROWS).items()
         ]
 
-    async def get_recommendation_items(self, item_id: str) -> UniqueList[Track]:
+    async def get_recommendation_items(
+        self, item_id: str
+    ) -> UniqueList[MediaItemType | ItemMapping | BrowseFolder]:
         """A Discover row: computed on first use, then refreshed in the background."""
+        if item_id == "explore_moods":
+            return UniqueList(await self._explore_or_nothing(self._mood_folders, 0))
+        if item_id == "explore_charts":
+            return UniqueList(await self._explore_or_nothing(self._charts))
         if self._discover_rows is None:
             await self._refresh_discoveries(only_if_missing=True)
         elif (

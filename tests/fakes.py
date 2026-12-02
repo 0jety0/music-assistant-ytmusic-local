@@ -21,6 +21,9 @@ class FakeYTMusic:
     artists: dict[str, Json] = field(default_factory=dict)
     albums: dict[str, Json] = field(default_factory=dict)
     playlists: dict[str, Json] = field(default_factory=dict)
+    moods: dict[str, list[Json]] = field(default_factory=dict)  # section -> moods
+    mood_playlists: dict[str, list[Json]] = field(default_factory=dict)  # params -> playlists
+    charts: Json = field(default_factory=dict)
 
     def search(self, query: str, *, filter: str, limit: int) -> list[Json]:
         return self.searches.get(filter, [])[:limit]
@@ -39,6 +42,17 @@ class FakeYTMusic:
 
     def get_playlist(self, playlistId: str, *, limit: int) -> Json:
         return self.playlists[playlistId]  # like ytmusicapi, a whole page whatever the limit
+
+    def get_mood_categories(self) -> dict[str, list[Json]]:
+        if not self.moods:
+            raise RuntimeError("No content returned by the server.")
+        return self.moods
+
+    def get_mood_playlists(self, params: str) -> list[Json]:
+        return self.mood_playlists[params]  # ytmusicapi fails to parse some genres: KeyError
+
+    def get_charts(self, country: str) -> Json:
+        return self.charts
 
 
 class FakeYouTube:

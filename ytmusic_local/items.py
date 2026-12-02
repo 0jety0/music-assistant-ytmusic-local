@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote, unquote
+
 from music_assistant_models.enums import AlbumType, ImageType, MediaType
 from music_assistant_models.media_items import (
     Album,
     Artist,
+    BrowseFolder,
     ItemMapping,
     MediaItemImage,
     MediaItemMetadata,
@@ -19,6 +22,9 @@ from . import catalog
 from .audio import MAX_SONG_SECONDS
 
 _YTM = "https://music.youtube.com"
+# Browse paths of the Explore page: explore, explore/<section number>, explore/<section>/<mood params>.
+# Nested, so that each parent (Music Assistant's ".." and breadcrumb) is the listing above.
+EXPLORE = "explore"
 _ALBUM_TYPES = {
     catalog.Release.ALBUM: AlbumType.ALBUM,
     catalog.Release.SINGLE: AlbumType.SINGLE,
@@ -84,6 +90,21 @@ class Items:
             metadata=self._metadata(playlist.thumbnail, playlist.description),
         )
 
+    def section_folder(self, number: int, section: catalog.Section) -> BrowseFolder:
+        return self.folder(f"{EXPLORE}/{number}", section.title)
+
+    def mood_folder(self, section: int, mood: catalog.Mood) -> BrowseFolder:
+        return self.folder(f"{EXPLORE}/{section}/{quote(mood.params, safe='')}", mood.title)
+
+    def folder(self, path: str, name: str) -> BrowseFolder:
+        """A folder of the Browse view, at <provider instance>://<path>."""
+        return BrowseFolder(
+            item_id=path,
+            provider=self._instance_id,
+            name=name,
+            path=f"{self._instance_id}://{path}",
+        )
+
     def _mapping(self, item_id: str, url: str | None) -> ProviderMapping:
         return ProviderMapping(
             item_id=item_id,
@@ -119,6 +140,14 @@ class Items:
             remotely_accessible=True,
         )
         return MediaItemMetadata(description=description, images=UniqueList([image]))
+
+
+def explore_target(path: str) -> tuple[int | None, str | None]:
+    """(section number, mood params) of a Browse path under "explore"; None for what it lacks."""
+    parts = path.split("://", 1)[-1].split("/")
+    section = int(parts[1]) if len(parts) > 1 else None
+    params = unquote(parts[2]) if len(parts) > 2 else None
+    return section, params
 
 
 def _artist_id(channel_id: str | None, name: str) -> str:

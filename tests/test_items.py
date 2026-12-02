@@ -5,8 +5,17 @@ from __future__ import annotations
 from music_assistant_models.enums import AlbumType, ImageType, MediaType
 from music_assistant_models.media_items import ItemMapping, MediaItemImage
 
-from ytmusic_local.catalog import AlbumRef, Artist, ArtistRef, Playlist, Release, Song
-from ytmusic_local.items import Items
+from ytmusic_local.catalog import (
+    AlbumRef,
+    Artist,
+    ArtistRef,
+    Mood,
+    Playlist,
+    Release,
+    Section,
+    Song,
+)
+from ytmusic_local.items import Items, explore_target
 
 ITEMS = Items(domain="ytmusic_local", instance_id="ytmusic_local--abc")
 COVER = "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj"
@@ -101,3 +110,26 @@ def test_playlist_is_read_only_and_owned_by_its_author() -> None:
         "Jim Music",
         False,
     )
+
+
+def test_folder_is_a_browse_path_of_this_provider_instance() -> None:
+    folder = ITEMS.folder("mood/ggMPOg1", "Sommeil")
+
+    assert (folder.item_id, folder.name, folder.provider) == (
+        "mood/ggMPOg1",
+        "Sommeil",
+        "ytmusic_local--abc",
+    )
+    assert folder.path == "ytmusic_local--abc://mood/ggMPOg1"
+
+
+def test_a_mood_folder_opens_its_playlists_and_its_parent_lists_the_moods_of_its_section() -> None:
+    # Music Assistant's ".." and breadcrumb open the parent path: it must be a real listing.
+    mood = ITEMS.mood_folder(1, Mood("Rap français", "ggMP/3=="))
+    parent = mood.path.rsplit("/", 1)[0]
+
+    assert mood.name == "Rap français"
+    assert explore_target(mood.path) == (1, "ggMP/3==")
+    assert explore_target(parent) == (1, None)
+    assert ITEMS.section_folder(1, Section("Genres", ())).path == parent
+    assert explore_target(parent.rsplit("/", 1)[0]) == (None, None)
