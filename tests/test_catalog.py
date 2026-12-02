@@ -8,6 +8,7 @@ from fakes import FakeYTMusic
 from ytmusic_local.catalog import (
     OFFICIAL,
     AlbumRef,
+    Artist,
     ArtistRef,
     Catalog,
     Json,
@@ -103,6 +104,13 @@ def test_artist_has_its_songs_playlist_as_top_songs_and_its_albums_and_singles()
         AlbumRef("MPREb_album", "La fuite en avant", year=2025),
         AlbumRef("MPREb_single", "Ça fait mal", release=Release.SINGLE),
     )
+
+
+def test_an_artist_credited_without_a_channel_is_known_by_its_name_alone() -> None:
+    # items.py gives such a guest its name as ID: it has no page on YouTube Music.
+    catalog = Catalog(FakeYTMusic())
+
+    assert catalog.artist("Alban Ivanov") == Artist(None, "Alban Ivanov")
 
 
 def test_album_tracks_carry_the_album_cover_and_reference() -> None:

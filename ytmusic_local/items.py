@@ -50,13 +50,13 @@ class Items:
         return [self.track(song) for song in songs if song.duration <= MAX_SONG_SECONDS]
 
     def artist(self, artist: catalog.Artist) -> Artist:
+        item_id = _artist_id(artist.channel_id, artist.name)
+        url = f"{_YTM}/channel/{artist.channel_id}" if artist.channel_id else None
         return Artist(
-            item_id=artist.channel_id,
+            item_id=item_id,
             provider=self._instance_id,
             name=artist.name,
-            provider_mappings={
-                self._mapping(artist.channel_id, f"{_YTM}/channel/{artist.channel_id}")
-            },
+            provider_mappings={self._mapping(item_id, url)},
             metadata=self._metadata(artist.thumbnail, artist.description),
         )
 
@@ -84,7 +84,7 @@ class Items:
             metadata=self._metadata(playlist.thumbnail, playlist.description),
         )
 
-    def _mapping(self, item_id: str, url: str) -> ProviderMapping:
+    def _mapping(self, item_id: str, url: str | None) -> ProviderMapping:
         return ProviderMapping(
             item_id=item_id,
             provider_domain=self._domain,
@@ -93,10 +93,9 @@ class Items:
         )
 
     def _artist_mapping(self, artist: catalog.ArtistRef) -> ItemMapping:
-        # Some songs name a guest artist without a channel: it is then known by its name only.
         return ItemMapping(
             media_type=MediaType.ARTIST,
-            item_id=artist.channel_id or artist.name,
+            item_id=_artist_id(artist.channel_id, artist.name),
             provider=self._instance_id,
             name=artist.name,
         )
@@ -120,3 +119,8 @@ class Items:
             remotely_accessible=True,
         )
         return MediaItemMetadata(description=description, images=UniqueList([image]))
+
+
+def _artist_id(channel_id: str | None, name: str) -> str:
+    """Some songs credit a guest without a channel: it is known by its name (Catalog.artist)."""
+    return channel_id or name

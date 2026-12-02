@@ -64,6 +64,13 @@ def test_artist_keeps_its_description_and_picture() -> None:
     assert [image.path for image in artist.metadata.images or []] == [COVER]
 
 
+def test_an_artist_without_a_channel_has_its_name_as_id_and_no_link() -> None:
+    artist = ITEMS.artist(Artist(None, "Alban Ivanov"))
+
+    assert (artist.item_id, artist.name) == ("Alban Ivanov", "Alban Ivanov")
+    assert [mapping.url for mapping in artist.provider_mappings] == [None]
+
+
 def test_album_has_its_release_type_year_and_artists() -> None:
     single = AlbumRef(
         "MPREb_single",

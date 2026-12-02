@@ -22,6 +22,7 @@ OFFICIAL = "MUSIC_VIDEO_TYPE_ATV"
 # Country of the results. No language: "fr" empties the songs filter (ytmusicapi 1.12.3).
 LOCATION = "FR"
 TOP_SONGS = 25
+_CHANNEL_ID_RE = re.compile(r"UC[\w-]{22}")  # YouTube channel IDs: "UC" and 22 characters
 # Songs asked to a search at least: some results are not official, and a page comes anyway.
 _MIN_SEARCH = 10
 
@@ -84,7 +85,7 @@ class Song:
 
 @dataclass(frozen=True, slots=True)
 class Artist:
-    channel_id: str
+    channel_id: str | None  # None: a guest credited without a channel, known by its name
     name: str
     thumbnail: str | None = None
     description: str | None = None
@@ -158,7 +159,13 @@ class Catalog:
         return song
 
     def artist(self, channel_id: str) -> Artist:
-        """Return an artist with its top official songs, albums and singles."""
+        """Return an artist with its top official songs, albums and singles.
+
+        A guest credited on a song without a channel gets its name as ID (items.py): it has
+        no page on YouTube Music, so it comes back with its name alone.
+        """
+        if not _CHANNEL_ID_RE.fullmatch(channel_id):
+            return Artist(None, channel_id)
         data = self._call(self._client.get_artist, channel_id)
         songs = data.get("songs") or {}
         if songs_playlist := songs.get("browseId"):
