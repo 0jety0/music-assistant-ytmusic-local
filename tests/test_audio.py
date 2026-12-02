@@ -1,0 +1,142 @@
+"""Song audio: one yt-dlp extraction per song, played from the on-disk cache."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fakes import FakeYouTube
+
+from ytmusic_local.audio import AudioCache, AudioSource, AudioUnavailable, CachedAudio
+
+VIDEO = "8sPJf8HTi18"
+OTHER = "2bjk26RwjyU"
+INFO: dict[str, Any] = {"duration": 165, "audio_channels": 2, "asr": 48000, "ext": "webm"}
+
+
+@pytest.fixture
+def youtube() -> FakeYouTube:
+    return FakeYouTube({VIDEO: INFO, OTHER: INFO})
+
+
+@pytest.fixture
+def source(tmp_path: Path, youtube: FakeYouTube) -> AudioSource:
+    return AudioSource(AudioCache(tmp_path / "cache", None), youtube)
+
+
+def test_first_play_downloads_the_song_with_a_single_extraction(
+    source: AudioSource, youtube: FakeYouTube
+) -> None:
+    audio = asyncio.run(source.get(VIDEO))
+
+    assert youtube.extractions == 1
+    assert audio == CachedAudio(VIDEO, source.cache.root / VIDEO / "audio.webm", 165, 2, 48000)
+    assert audio.path.read_bytes() == b"audio" * 100
+
+
+def test_downloads_land_in_the_cache_folder_so_moving_them_stays_on_one_disk(
+    source: AudioSource, youtube: FakeYouTube
+) -> None:
+    asyncio.run(source.get(VIDEO))
+
+    assert Path(youtube.options[0]["outtmpl"]).is_relative_to(source.cache.root)
+
+
+def test_cached_song_plays_without_youtube(source: AudioSource, youtube: FakeYouTube) -> None:
+    asyncio.run(source.get(VIDEO))
+    youtube.extractions = 0
+
+    asyncio.run(source.get(VIDEO))
+
+    assert youtube.extractions == 0
+
+
+def test_two_plays_of_the_same_song_share_one_download(
+    source: AudioSource, youtube: FakeYouTube
+) -> None:
+    async def play_twice() -> tuple[CachedAudio, CachedAudio]:
+        return await asyncio.gather(source.get(VIDEO), source.get(VIDEO))
+
+    first, second = asyncio.run(play_twice())
+
+    assert first == second
+    assert youtube.extractions == 1
+
+
+def test_a_failed_extraction_is_tried_once_more(source: AudioSource, youtube: FakeYouTube) -> None:
+    youtube.failures = 1
+
+    audio = asyncio.run(source.get(VIDEO))
+
+    assert audio.path.exists()
+
+
+def test_a_song_longer_than_twelve_minutes_is_not_played(
+    source: AudioSource, youtube: FakeYouTube
+) -> None:
+    youtube.videos[VIDEO] = {**INFO, "duration": 3600}
+
+    with pytest.raises(AudioUnavailable, match="3600"):
+        asyncio.run(source.get(VIDEO))
+    assert source.cache.get(VIDEO) is None
+
+
+def test_a_live_stream_is_not_played(source: AudioSource, youtube: FakeYouTube) -> None:
+    youtube.videos[VIDEO] = {**INFO, "duration": None, "is_live": True}
+
+    with pytest.raises(AudioUnavailable, match="live"):
+        asyncio.run(source.get(VIDEO))
+
+
+def test_an_unavailable_video_is_reported(source: AudioSource) -> None:
+    with pytest.raises(AudioUnavailable, match="Video unavailable"):
+        asyncio.run(source.get("xxxxxxxxxxx"))
+
+
+def test_cache_reads_an_entry_of_the_previous_layout(tmp_path: Path) -> None:
+    entry = tmp_path / VIDEO
+    entry.mkdir()
+    (entry / "audio.webm").write_bytes(b"audio")
+    sidecar = {"audio_file": "audio.webm", "audio_ext": "webm", "duration": 165, "asr": 48000}
+    (entry / "metadata.json").write_text(json.dumps({**sidecar, "audio_channels": 2, "title": "x"}))
+
+    audio = AudioCache(tmp_path, None).get(VIDEO)
+
+    assert audio == CachedAudio(VIDEO, entry / "audio.webm", 165, 2, 48000)
+
+
+def test_cache_removes_the_songs_played_the_longest_ago_past_its_size(tmp_path: Path) -> None:
+    cache = AudioCache(tmp_path / "cache", max_bytes=1000)
+    work = tmp_path / "work"
+    work.mkdir()
+    for number, video_id in enumerate((VIDEO, OTHER)):
+        downloaded = work / f"{video_id}.webm"
+        downloaded.write_bytes(b"x" * 600)
+        cache.add(video_id, downloaded, INFO)
+        os.utime(cache.root / video_id / "metadata.json", (number, number))  # VIDEO played first
+
+    assert cache.get(VIDEO) is None
+    assert cache.get(OTHER) is not None
+
+
+def test_cache_refuses_a_video_id_that_is_not_one(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        AudioCache(tmp_path, None).get("../../etc/passwd")
+
+
+def test_clear_empties_the_cache(source: AudioSource) -> None:
+    asyncio.run(source.get(VIDEO))
+
+    assert source.cache.clear() == 1
+    assert source.cache.get(VIDEO) is None
+
+
+def test_clear_leaves_the_folders_that_are_not_songs(tmp_path: Path) -> None:
+    (tmp_path / "Orelsan").mkdir()  # cache folder set to the music folder by mistake
+
+    assert AudioCache(tmp_path, None).clear() == 0
+    assert (tmp_path / "Orelsan").is_dir()

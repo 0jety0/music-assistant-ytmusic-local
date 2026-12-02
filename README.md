@@ -1,0 +1,115 @@
+# YouTube Music Local for Music Assistant
+
+**English** · [Français](README.fr.md)
+
+A [Music Assistant](https://music-assistant.io/) provider for YouTube Music, without an account. It runs
+in the official Music Assistant image, unmodified: the `ytmusic_local/` folder is mounted into the image's
+providers folder, the way a Home Assistant custom component goes into `custom_components`.
+
+## Features
+
+- **Catalog**: search, artists (top songs, albums and singles), albums and playlists from YouTube Music,
+  without an account.
+- **Official songs only** in search, radio and top songs: the labels' recordings, not clips or uploads.
+- **Radio** ("Don't stop the music"): YouTube Music's radio of the song, official songs only. Started from a
+  music video, it restarts from the official song.
+- **Discover**: two rows on the Discover page, "Découvertes" (new songs of the artists you listen to) and
+  "Nouveaux artistes", from the radios of the songs heard in the last 30 days. A new artist needs two
+  seeds, a song shows once, songs heard lately are left out. Refreshed every 4 hours.
+- **Plays from a local cache**: one yt-dlp extraction per song, the next 3 songs of the queue downloaded
+  ahead. Past the cache size (5 GB by default), the songs played the longest ago leave it.
+- **♥ on a song**: copied into the music folder as `<Artist>/<Title>.opus` (or `.m4a`), tagged from YouTube
+  Music (artists, title, album, year, cover), with synced lyrics from LRCLIB in `<Title>.lrc`. A song already
+  in the library (same recording, or the same file moved by beets) is not copied again.
+- **♥ on a playlist**: imported once into the music folder, listed in `<library>/Playlists/<name>.m3u`.
+- **Remove from library** (a local file): moved to `<library>/.trash` and out of the `.m3u` playlists,
+  purged after 30 days.
+- **Covers after a move**: library images pointing to a moved file are removed every hour.
+- Videos longer than 12 minutes and live streams are not played.
+
+## Install
+
+Music Assistant has no folder for custom providers: it loads the folders of its own
+`music_assistant/providers/`. Clone this repo on a release tag and mount the provider folder there,
+read-only:
+
+```bash
+git clone --branch v3.0.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+```
+
+```yaml
+services:
+  music-assistant:
+    image: ghcr.io/music-assistant/server:latest
+    container_name: music-assistant
+    restart: unless-stopped
+    network_mode: host  # player discovery (Chromecast, AirPlay...)
+    volumes:
+      - ./music-assistant/data:/data
+      - ./music-assistant/provider/ytmusic_local:/app/venv/lib/python3.14/site-packages/music_assistant/providers/ytmusic_local:ro
+      - /path/to/music:/media/music
+      - /path/to/cache:/media/music-assistant-youtube-cache
+    environment:
+      - YTMUSIC_LOCAL_LIBRARY_DIR=/media/music  # where a song given a ♥ is copied
+```
+
+Then in Music Assistant: Settings → Providers → Add → **YouTube Music Local**.
+
+- **Music Assistant update**: as usual, pull the image. The check workflow runs the provider in each new
+  official image every night and fails (GitHub mails it) when an update breaks it.
+- **Provider update**: `git -C music-assistant/provider fetch --tags && git -C music-assistant/provider
+  checkout vX.Y.Z`, then restart Music Assistant. Roll back: check out the previous tag.
+- **The mount path holds the Python version** (`python3.14`). When Music Assistant moves to another one,
+  the provider is no longer found (Music Assistant starts without it) and the check fails: change the path
+  in the compose file, in `scripts/check-official-image.sh` and in both READMEs.
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| Library folder | `YTMUSIC_LOCAL_LIBRARY_DIR` | Where a song given a ♥ is copied; empty and no variable: no copy |
+| Cache folder | `/media/music-assistant-youtube-cache` | Downloaded songs, played from there |
+| Cache size (MB) | 5120 | 0: no limit |
+| Clear the cache | | Removes every downloaded song |
+
+## Develop
+
+```bash
+mise run lint       # ruff, shellcheck
+mise run typecheck  # pyright (all but the Music Assistant glue)
+mise run test       # pytest
+mise run check-ma   # the provider in the latest official image (Docker)
+```
+
+| Path | What |
+|---|---|
+| `ytmusic_local/catalog.py` | YouTube Music through ytmusicapi, as typed dataclasses |
+| `ytmusic_local/audio.py` | yt-dlp download and the on-disk cache |
+| `ytmusic_local/items.py` | Catalog items as Music Assistant media items |
+| `ytmusic_local/provider.py` | The Music Assistant side: methods it calls, events, Discover rows |
+| `ytmusic_local/discover.py` | Discover ranking (pure functions) |
+| `ytmusic_local/library_*.py`, `lyrics.py`, `playlist_import.py` | Library copy, index, trash, covers, lyrics, playlist import |
+| `scripts/check-official-image.sh`, `check_ma_api.py` | Run the official image with the provider mounted, check the API it uses |
+| `.github/workflows/check.yml` | Lint, types, tests and the image check on every push and every night; release on a tag |
+
+## Release
+
+1. Add the version to `CHANGELOG.md` and set it in `pyproject.toml`, then commit.
+2. Tag and push: `git tag -a vX.Y.Z -m vX.Y.Z`, then push `main` with the tag (`--follow-tags`). Once the
+   checks pass, the workflow publishes the GitHub release with the version's `CHANGELOG.md` section.
+
+## Disclaimer
+
+Personal project for a home server, provided as is. Use it in line with YouTube's Terms of Service and the
+rights of the content owners.
+
+## Credits
+
+- [ytmusicapi](https://github.com/sigma67/ytmusicapi): YouTube Music without an account.
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp): audio download.
+- [LRCLIB](https://lrclib.net/): lyrics.
+- [Music Assistant](https://github.com/music-assistant/server): the server and its official image.
+- Inspired by [giantorth/music-assistant-yt-dlp](https://github.com/giantorth/music-assistant-yt-dlp), a
+  yt-dlp provider for Music Assistant.
+
+License: [MIT](LICENSE).

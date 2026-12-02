@@ -1,0 +1,20 @@
+[tools]
+uv = "latest"
+ruff = "0.17.6"
+shellcheck = "latest"
+
+[tasks.test]
+description = "Run the unit tests"
+run = "uv run --no-project --with-requirements requirements-test.txt pytest -q"
+
+[tasks.typecheck]
+description = "Type check the provider (all but the Music Assistant glue in provider.py)"
+run = "uv run --no-project --with-requirements requirements-test.txt --with pyright pyright"
+
+[tasks.lint]
+description = "Lint and check formatting (Python, shell)"
+run = ["ruff check .", "ruff format --check .", "shellcheck scripts/*.sh"]
+
+[tasks.check-ma]
+description = "Check the provider in Music Assistant's official image (Docker)"
+run = "scripts/check-official-image.sh"

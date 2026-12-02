@@ -1,0 +1,6 @@
+# Test and type check dependencies. The models match the official Music Assistant image
+# (scripts/check_ma_api.py fails when the image moves to another version).
+music-assistant-models==1.1.205
+mutagen
+pillow
+pytest

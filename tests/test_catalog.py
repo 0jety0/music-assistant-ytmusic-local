@@ -1,0 +1,240 @@
+"""YouTube Music catalog: what the provider reads from ytmusicapi's JSON."""
+
+from __future__ import annotations
+
+import pytest
+from fakes import FakeYTMusic
+
+from ytmusic_local.catalog import (
+    OFFICIAL,
+    AlbumRef,
+    ArtistRef,
+    Catalog,
+    Json,
+    NotFound,
+    Release,
+    Song,
+)
+
+ORELSAN = {"name": "Orelsan", "id": "UCUvTgU3Ph690heH5EVhomCg"}
+THUMBS = [
+    {"url": "https://yt3.googleusercontent.com/abc=w60-h60-l90-rj", "width": 60, "height": 60},
+    {"url": "https://yt3.googleusercontent.com/abc=w120-h120-l90-rj", "width": 120, "height": 120},
+]
+COVER = "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj"
+BASIQUE: Json = {
+    "title": "Basique",
+    "album": {"name": "La fête est finie", "id": "MPREb_I9GRkxSEWV2"},
+    "videoId": "8sPJf8HTi18",
+    "videoType": OFFICIAL,
+    "duration": "2:45",
+    "duration_seconds": 165,
+    "artists": [ORELSAN],
+    "thumbnails": THUMBS,
+}
+CLIP: Json = {**BASIQUE, "videoId": "2bjk26RwjyU", "videoType": "MUSIC_VIDEO_TYPE_OMV"}
+BASIQUE_SONG = Song(
+    video_id="8sPJf8HTi18",
+    title="Basique",
+    artists=(ArtistRef("Orelsan", "UCUvTgU3Ph690heH5EVhomCg"),),
+    duration=165,
+    album=AlbumRef("MPREb_I9GRkxSEWV2", "La fête est finie"),
+    thumbnail=COVER,
+    official=True,
+)
+
+
+def test_search_songs_keeps_official_songs_with_artist_album_duration_and_a_large_cover() -> None:
+    catalog = Catalog(FakeYTMusic(searches={"songs": [CLIP, BASIQUE]}))
+
+    assert catalog.search_songs("orelsan basique", 5) == [BASIQUE_SONG]
+
+
+def test_song_reads_the_video_with_its_year() -> None:
+    seed = {**BASIQUE, "thumbnail": THUMBS, "thumbnails": None, "year": "2017", "length": "2:45"}
+    catalog = Catalog(FakeYTMusic(watch={"8sPJf8HTi18": [seed]}))
+
+    song = catalog.song("8sPJf8HTi18")
+
+    assert song.year == 2017
+    assert song.duration == 165
+    assert song.thumbnail == COVER
+
+
+def test_song_unknown_to_youtube_music_is_not_found() -> None:
+    catalog = Catalog(FakeYTMusic())
+
+    with pytest.raises(NotFound):
+        catalog.song("xxxxxxxxxxx")
+
+
+def test_artist_has_its_songs_playlist_as_top_songs_and_its_albums_and_singles() -> None:
+    client = FakeYTMusic(
+        artists={
+            "UCUvTgU3Ph690heH5EVhomCg": {
+                "name": "Orelsan",
+                "description": "Rappeur caennais.",
+                "thumbnails": THUMBS,
+                "songs": {"browseId": "VLOLAK5uy_songs", "results": []},
+                "albums": {
+                    "results": [
+                        {"title": "La fuite en avant", "browseId": "MPREb_album", "year": "2025"}
+                    ]
+                },
+                "singles": {
+                    "results": [
+                        {"title": "Ça fait mal", "browseId": "MPREb_single", "type": "Single"}
+                    ]
+                },
+            }
+        },
+        playlists={"OLAK5uy_songs": {"title": "Songs", "tracks": [CLIP, BASIQUE]}},
+    )
+
+    artist = Catalog(client).artist("UCUvTgU3Ph690heH5EVhomCg")
+
+    assert (artist.name, artist.description, artist.thumbnail) == (
+        "Orelsan",
+        "Rappeur caennais.",
+        COVER,
+    )
+    assert artist.top_songs == (BASIQUE_SONG,)
+    assert artist.albums == (
+        AlbumRef("MPREb_album", "La fuite en avant", year=2025),
+        AlbumRef("MPREb_single", "Ça fait mal", release=Release.SINGLE),
+    )
+
+
+def test_album_tracks_carry_the_album_cover_and_reference() -> None:
+    track = {**CLIP, "album": "La fuite en avant", "thumbnails": None, "duration": "4:29"}
+    client = FakeYTMusic(
+        albums={
+            "MPREb_album": {
+                "title": "La fuite en avant",
+                "type": "Album",
+                "year": "2025",
+                "artists": [ORELSAN],
+                "thumbnails": THUMBS,
+                "tracks": [track],
+            }
+        }
+    )
+
+    album = Catalog(client).album("MPREb_album")
+
+    ref = AlbumRef(
+        "MPREb_album",
+        "La fuite en avant",
+        artists=(ArtistRef("Orelsan", ORELSAN["id"]),),
+        year=2025,
+        thumbnail=COVER,
+    )
+    assert album.ref == ref
+    assert [(t.video_id, t.album, t.thumbnail, t.official) for t in album.tracks] == [
+        ("2bjk26RwjyU", ref, COVER, False)
+    ]
+
+
+def test_playlist_keeps_every_track_with_its_owner() -> None:
+    client = FakeYTMusic(
+        playlists={
+            "PLdisney": {
+                "title": "Disney Francais",
+                "author": {"name": "Jim Music", "id": "UCjim"},
+                "thumbnails": THUMBS,
+                "tracks": [CLIP, BASIQUE],
+            }
+        }
+    )
+
+    playlist = Catalog(client).playlist("PLdisney", 100)
+
+    assert (playlist.title, playlist.owner, playlist.thumbnail) == (
+        "Disney Francais",
+        "Jim Music",
+        COVER,
+    )
+    assert [t.video_id for t in playlist.tracks] == ["2bjk26RwjyU", "8sPJf8HTi18"]
+
+
+def test_playlist_keeps_at_most_the_songs_asked_for() -> None:
+    tracks = [{**BASIQUE, "videoId": f"song{number:07}"} for number in range(5)]
+    catalog = Catalog(FakeYTMusic(playlists={"PLlong": {"title": "Long", "tracks": tracks}}))
+
+    assert len(catalog.playlist("PLlong", 3).tracks) == 3
+
+
+def test_radio_keeps_official_songs() -> None:
+    other = {**BASIQUE, "videoId": "otherSong01"}
+    catalog = Catalog(FakeYTMusic(radios={"8sPJf8HTi18": [BASIQUE, CLIP, other]}))
+
+    assert [s.video_id for s in catalog.radio("8sPJf8HTi18", 25)] == ["8sPJf8HTi18", "otherSong01"]
+
+
+def test_radio_from_a_music_video_restarts_from_its_official_song() -> None:
+    other = {**BASIQUE, "videoId": "otherSong01"}
+    client = FakeYTMusic(
+        searches={"songs": [BASIQUE]},
+        radios={
+            "2bjk26RwjyU": [CLIP, {**CLIP, "videoId": "otherClip01"}],
+            "8sPJf8HTi18": [BASIQUE, other],
+        },
+    )
+
+    assert [s.video_id for s in Catalog(client).radio("2bjk26RwjyU", 25)] == [
+        "8sPJf8HTi18",
+        "otherSong01",
+    ]
+
+
+def test_a_failed_search_is_reported_as_not_found() -> None:
+    class Offline(FakeYTMusic):
+        def search(self, query: str, *, filter: str, limit: int) -> list[Json]:
+            raise ConnectionError("Network is unreachable")
+
+    with pytest.raises(NotFound):
+        Catalog(Offline()).official_song_id("Orelsan", "Basique")
+
+
+def test_official_song_id_is_the_first_official_search_result() -> None:
+    catalog = Catalog(FakeYTMusic(searches={"songs": [CLIP, BASIQUE]}))
+
+    assert catalog.official_song_id("Orelsan", "Basique") == "8sPJf8HTi18"
+    assert Catalog(FakeYTMusic()).official_song_id("Orelsan", "Inconnue") is None
+
+
+def test_search_artists_albums_and_playlists() -> None:
+    client = FakeYTMusic(
+        searches={
+            "artists": [{"artist": "Orelsan", "browseId": ORELSAN["id"], "thumbnails": THUMBS}],
+            "albums": [
+                {
+                    "title": "La fuite en avant",
+                    "type": "Album",
+                    "year": "2025",
+                    "artists": [ORELSAN],
+                    "browseId": "MPREb_album",
+                    "thumbnails": THUMBS,
+                }
+            ],
+            "playlists": [
+                {
+                    "title": "Disney Francais",
+                    "author": "Jim Music",
+                    "browseId": "VLPLdisney",
+                    "thumbnails": THUMBS,
+                }
+            ],
+        }
+    )
+    catalog = Catalog(client)
+
+    assert [(a.channel_id, a.name, a.thumbnail) for a in catalog.search_artists("orelsan", 5)] == [
+        (ORELSAN["id"], "Orelsan", COVER)
+    ]
+    assert [(a.browse_id, a.year, a.artists) for a in catalog.search_albums("orelsan", 5)] == [
+        ("MPREb_album", 2025, (ArtistRef("Orelsan", ORELSAN["id"]),))
+    ]
+    assert [(p.playlist_id, p.owner) for p in catalog.search_playlists("disney", 5)] == [
+        ("PLdisney", "Jim Music")
+    ]

@@ -1,0 +1,305 @@
+"""YouTube Music catalog, read without an account.
+
+Search, songs, artists, albums, playlists and radios come from YouTube Music's internal
+API (through ytmusicapi), the one its apps use. Results become the frozen dataclasses
+below, so the rest of the provider never reads raw JSON.
+
+YouTube Music tells the labels' official recordings ("Art Tracks", video type
+MUSIC_VIDEO_TYPE_ATV) apart from music videos and uploads: search, radio and top songs
+keep the official ones only.
+Blocking code: call it through asyncio.to_thread().
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Protocol
+
+OFFICIAL = "MUSIC_VIDEO_TYPE_ATV"
+# Country of the results. No language: "fr" empties the songs filter (ytmusicapi 1.12.3).
+LOCATION = "FR"
+TOP_SONGS = 25
+# Songs asked to a search at least: some results are not official, and a page comes anyway.
+_MIN_SEARCH = 10
+
+# ytmusicapi returns parsed JSON; it is only read in this module.
+Json = dict[str, Any]
+
+
+class YTMusicClient(Protocol):
+    """The ytmusicapi.YTMusic methods used here."""
+
+    def search(self, query: str, *, filter: str, limit: int) -> list[Json]: ...
+    def get_watch_playlist(self, videoId: str, *, limit: int, radio: bool = False) -> Json: ...
+    def get_artist(self, channelId: str) -> Json: ...
+    def get_album(self, browseId: str) -> Json: ...
+    def get_playlist(self, playlistId: str, *, limit: int) -> Json: ...
+
+
+class NotFound(Exception):
+    """The item is not on YouTube Music, or not public."""
+
+
+class Release(Enum):
+    ALBUM = "Album"
+    SINGLE = "Single"
+    EP = "EP"
+
+
+@dataclass(frozen=True, slots=True)
+class ArtistRef:
+    name: str
+    channel_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AlbumRef:
+    browse_id: str
+    title: str
+    artists: tuple[ArtistRef, ...] = ()
+    year: int | None = None
+    release: Release = Release.ALBUM
+    thumbnail: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Song:
+    video_id: str
+    title: str
+    artists: tuple[ArtistRef, ...] = ()
+    duration: int = 0  # seconds, 0 when unknown
+    album: AlbumRef | None = None
+    year: int | None = None
+    thumbnail: str | None = None
+    official: bool = False
+
+    @property
+    def artist(self) -> str:
+        """The main artist's name, "" when unknown."""
+        return self.artists[0].name if self.artists else ""
+
+
+@dataclass(frozen=True, slots=True)
+class Artist:
+    channel_id: str
+    name: str
+    thumbnail: str | None = None
+    description: str | None = None
+    top_songs: tuple[Song, ...] = ()
+    albums: tuple[AlbumRef, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Album:
+    ref: AlbumRef
+    tracks: tuple[Song, ...] = ()
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Playlist:
+    playlist_id: str
+    title: str
+    owner: str | None = None
+    thumbnail: str | None = None
+    description: str | None = None
+    tracks: tuple[Song, ...] = ()
+
+
+class Catalog:
+    """YouTube Music, without an account."""
+
+    def __init__(self, client: YTMusicClient) -> None:
+        self._client = client
+
+    def search_songs(self, query: str, limit: int) -> list[Song]:
+        """Return the official songs matching the query."""
+        results = self._call(
+            self._client.search, query, filter="songs", limit=max(limit, _MIN_SEARCH)
+        )
+        songs = [_song(item) for item in results]
+        return [song for song in songs if song and song.official][:limit]
+
+    def search_artists(self, query: str, limit: int) -> list[Artist]:
+        return [
+            Artist(item["browseId"], item.get("artist") or "", _thumbnail(item))
+            for item in self._call(self._client.search, query, filter="artists", limit=limit)
+            if item.get("browseId")
+        ][:limit]
+
+    def search_albums(self, query: str, limit: int) -> list[AlbumRef]:
+        return [
+            _album_ref(item, item["browseId"])
+            for item in self._call(self._client.search, query, filter="albums", limit=limit)
+            if item.get("browseId")
+        ][:limit]
+
+    def search_playlists(self, query: str, limit: int) -> list[Playlist]:
+        return [
+            Playlist(
+                playlist_id=item["browseId"].removeprefix("VL"),
+                title=item.get("title") or "",
+                owner=item.get("author"),
+                thumbnail=_thumbnail(item),
+            )
+            for item in self._call(self._client.search, query, filter="playlists", limit=limit)
+            if item.get("browseId")
+        ][:limit]
+
+    def song(self, video_id: str) -> Song:
+        """Return one video: the first track of its "up next" list is the video itself."""
+        tracks = self._call(self._client.get_watch_playlist, video_id, limit=1).get("tracks")
+        song = _song(tracks[0]) if tracks else None
+        if song is None or song.video_id != video_id:
+            raise NotFound(f"Video {video_id} not found on YouTube Music")
+        return song
+
+    def artist(self, channel_id: str) -> Artist:
+        """Return an artist with its top official songs, albums and singles."""
+        data = self._call(self._client.get_artist, channel_id)
+        songs = data.get("songs") or {}
+        if songs_playlist := songs.get("browseId"):
+            # The artist page lists 5 songs without their length; its songs playlist has both.
+            top = self.playlist(songs_playlist.removeprefix("VL"), TOP_SONGS).tracks
+        else:
+            top = tuple(song for item in songs.get("results") or [] if (song := _song(item)))
+        releases = [
+            *((data.get("albums") or {}).get("results") or []),
+            *((data.get("singles") or {}).get("results") or []),
+        ]
+        return Artist(
+            channel_id=channel_id,
+            name=data.get("name") or "",
+            thumbnail=_thumbnail(data),
+            description=data.get("description") or None,
+            top_songs=tuple(song for song in top if song.official),
+            albums=tuple(
+                _album_ref(item, item["browseId"]) for item in releases if item.get("browseId")
+            ),
+        )
+
+    def album(self, browse_id: str) -> Album:
+        data = self._call(self._client.get_album, browse_id)
+        ref = _album_ref(data, browse_id)
+        tracks = (_song(item, album=ref) for item in data.get("tracks") or [])
+        return Album(ref, tuple(song for song in tracks if song), data.get("description") or None)
+
+    def playlist(self, playlist_id: str, limit: int) -> Playlist:
+        data = self._call(self._client.get_playlist, playlist_id, limit=limit)
+        # ytmusicapi returns whole pages (100 songs), whatever the limit
+        tracks = (_song(item) for item in (data.get("tracks") or [])[:limit])
+        return Playlist(
+            playlist_id=playlist_id,
+            title=data.get("title") or playlist_id,
+            owner=(data.get("author") or {}).get("name"),
+            thumbnail=_thumbnail(data),
+            description=data.get("description") or None,
+            tracks=tuple(song for song in tracks if song),
+        )
+
+    def radio(self, video_id: str, limit: int) -> list[Song]:
+        """Return the official songs of the YouTube Music radio started from this video.
+
+        Started from a music video, the radio holds music videos only: it is then started
+        again from the official song with the same artist and title (the radio's first
+        track is the video itself).
+        """
+        tracks = self._radio(video_id, limit)
+        official = [song for song in tracks if song.official]
+        if not official and tracks:
+            seed = tracks[0]
+            song_id = self.official_song_id(seed.artist, seed.title)
+            if song_id and song_id != video_id:
+                official = [song for song in self._radio(song_id, limit) if song.official]
+        return official[:limit]
+
+    def official_song_id(self, artist: str, title: str) -> str | None:
+        songs = self.search_songs(f"{artist} {title}", 1)
+        return songs[0].video_id if songs else None
+
+    def _radio(self, video_id: str, limit: int) -> list[Song]:
+        data = self._call(self._client.get_watch_playlist, video_id, limit=limit, radio=True)
+        return [song for item in data.get("tracks") or [] if (song := _song(item))]
+
+    @staticmethod
+    def _call[R](method: Callable[..., R], key: str, **kwargs: Any) -> R:
+        """Call ytmusicapi with an item ID or a query; any error is a NotFound for that key.
+
+        ytmusicapi raises its own errors, network errors, and KeyError on unexpected JSON.
+        """
+        try:
+            return method(key, **kwargs)
+        except Exception as err:
+            raise NotFound(f"{key!r} not found on YouTube Music: {err}") from err
+
+
+# Thumbnails come at 60-226 px; the same URL serves any size.
+_THUMB_SIZE_RE = re.compile(r"=w\d+-h\d+")
+_THUMB_SIZE = "=w544-h544"
+_DURATION_RE = re.compile(r"\d+(:\d{1,2}){1,2}")
+
+
+def _song(item: Json, album: AlbumRef | None = None) -> Song | None:
+    """Return the song of a track or search result, None without a video."""
+    video_id = item.get("videoId")
+    if not video_id:
+        return None
+    if album is None and isinstance(item.get("album"), dict) and item["album"].get("id"):
+        album = AlbumRef(item["album"]["id"], item["album"].get("name") or "")
+    return Song(
+        video_id=video_id,
+        title=item.get("title") or "",
+        artists=_artists(item),
+        duration=item.get("duration_seconds")
+        or _seconds(item.get("duration") or item.get("length")),
+        album=album,
+        year=_year(item.get("year")),
+        thumbnail=_thumbnail(item) or (album.thumbnail if album else None),
+        official=item.get("videoType") == OFFICIAL,
+    )
+
+
+def _album_ref(item: Json, browse_id: str) -> AlbumRef:
+    release = item.get("type")
+    return AlbumRef(
+        browse_id=browse_id,
+        title=item.get("title") or "",
+        artists=_artists(item),
+        year=_year(item.get("year")),
+        release=Release(release) if release in Release._value2member_map_ else Release.ALBUM,
+        thumbnail=_thumbnail(item),
+    )
+
+
+def _artists(item: Json) -> tuple[ArtistRef, ...]:
+    return tuple(
+        ArtistRef(artist["name"], artist.get("id"))
+        for artist in item.get("artists") or []
+        if artist.get("name")
+    )
+
+
+def _thumbnail(item: Json) -> str | None:
+    """Return the largest thumbnail, asked at 544 px."""
+    thumbnails = item.get("thumbnails") or item.get("thumbnail") or []
+    if not thumbnails:
+        return None
+    largest = max(thumbnails, key=lambda thumb: thumb.get("width") or 0)
+    return _THUMB_SIZE_RE.sub(_THUMB_SIZE, largest["url"])
+
+
+def _year(value: str | int | None) -> int | None:
+    return int(value) if value and str(value).isdigit() else None
+
+
+def _seconds(text: str | None) -> int:
+    """Return the seconds of "3:45" or "1:02:03", 0 when unknown."""
+    if not text or not _DURATION_RE.fullmatch(text):
+        return 0
+    seconds = 0
+    for part in text.split(":"):
+        seconds = seconds * 60 + int(part)
+    return seconds

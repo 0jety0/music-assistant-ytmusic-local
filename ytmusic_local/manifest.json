@@ -1,0 +1,12 @@
+{
+  "type": "music",
+  "domain": "ytmusic_local",
+  "stage": "beta",
+  "name": "YouTube Music Local",
+  "description": "YouTube Music without an account: official songs, radio and discoveries. A ♥ copies the song into the local music folder.",
+  "codeowners": ["@0jety0"],
+  "credits": ["[ytmusicapi](https://github.com/sigma67/ytmusicapi)", "[yt-dlp](https://github.com/yt-dlp/yt-dlp)"],
+  "requirements": ["ytmusicapi==1.12.3"],
+  "documentation": "https://github.com/0jety0/music-assistant-ytmusic-local#readme",
+  "multi_instance": false
+}

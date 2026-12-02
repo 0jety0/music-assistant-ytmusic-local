@@ -1,0 +1,96 @@
+"""YouTube Music items as Music Assistant media items."""
+
+from __future__ import annotations
+
+from music_assistant_models.enums import AlbumType, ImageType, MediaType
+from music_assistant_models.media_items import ItemMapping, MediaItemImage
+
+from ytmusic_local.catalog import AlbumRef, Artist, ArtistRef, Playlist, Release, Song
+from ytmusic_local.items import Items
+
+ITEMS = Items(domain="ytmusic_local", instance_id="ytmusic_local--abc")
+COVER = "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj"
+BASIQUE = Song(
+    video_id="8sPJf8HTi18",
+    title="Basique",
+    artists=(ArtistRef("Orelsan", "UCUvTgU3Ph690heH5EVhomCg"), ArtistRef("Stromae")),
+    duration=165,
+    album=AlbumRef("MPREb_I9GRkxSEWV2", "La fête est finie"),
+    thumbnail=COVER,
+    official=True,
+)
+
+
+def test_track_has_its_artists_album_cover_and_youtube_music_link() -> None:
+    track = ITEMS.track(BASIQUE)
+
+    assert (track.item_id, track.name, track.duration) == ("8sPJf8HTi18", "Basique", 165)
+    assert [(a.item_id, a.name) for a in track.artists] == [
+        ("UCUvTgU3Ph690heH5EVhomCg", "Orelsan"),
+        ("Stromae", "Stromae"),  # no channel: known by its name only
+    ]
+    assert isinstance(track.album, ItemMapping)
+    assert (track.album.item_id, track.album.name) == ("MPREb_I9GRkxSEWV2", "La fête est finie")
+    assert track.metadata.images == [
+        MediaItemImage(
+            type=ImageType.THUMB,
+            path=COVER,
+            provider="ytmusic_local--abc",
+            remotely_accessible=True,
+        )
+    ]
+    [mapping] = track.provider_mappings
+    assert (mapping.item_id, mapping.provider_domain, mapping.url) == (
+        "8sPJf8HTi18",
+        "ytmusic_local",
+        "https://music.youtube.com/watch?v=8sPJf8HTi18",
+    )
+
+
+def test_songs_leaves_out_videos_longer_than_twelve_minutes() -> None:
+    compilation = Song("abcdefghijk", "Best of", duration=3600)
+
+    assert [track.item_id for track in ITEMS.songs([BASIQUE, compilation])] == ["8sPJf8HTi18"]
+
+
+def test_artist_keeps_its_description_and_picture() -> None:
+    artist = ITEMS.artist(Artist("UCUvTgU3Ph690heH5EVhomCg", "Orelsan", COVER, "Rappeur caennais."))
+
+    assert (artist.item_id, artist.name, artist.metadata.description) == (
+        "UCUvTgU3Ph690heH5EVhomCg",
+        "Orelsan",
+        "Rappeur caennais.",
+    )
+    assert [image.path for image in artist.metadata.images or []] == [COVER]
+
+
+def test_album_has_its_release_type_year_and_artists() -> None:
+    single = AlbumRef(
+        "MPREb_single",
+        "Ça fait mal",
+        (ArtistRef("Orelsan", "UCUvTgU3Ph690heH5EVhomCg"),),
+        2026,
+        Release.SINGLE,
+    )
+
+    album = ITEMS.album(single)
+
+    assert (album.item_id, album.name, album.year, album.album_type) == (
+        "MPREb_single",
+        "Ça fait mal",
+        2026,
+        AlbumType.SINGLE,
+    )
+    assert [(a.media_type, a.item_id) for a in album.artists] == [
+        (MediaType.ARTIST, "UCUvTgU3Ph690heH5EVhomCg")
+    ]
+
+
+def test_playlist_is_read_only_and_owned_by_its_author() -> None:
+    playlist = ITEMS.playlist(Playlist("PLdisney", "Disney Francais", owner="Jim Music"))
+
+    assert (playlist.item_id, playlist.owner, playlist.is_editable) == (
+        "PLdisney",
+        "Jim Music",
+        False,
+    )
