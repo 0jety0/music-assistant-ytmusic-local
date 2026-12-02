@@ -2,7 +2,7 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
-## [3.0.0] - 2026-12-02
+## [1.0.0] - 2026-12-02
 
 First version of this provider, `ytmusic_local`. It replaces the YouTube provider used before on the home
 server (its versions 1.x and 2.x), rewritten around YouTube Music.
@@ -25,4 +25,4 @@ server (its versions 1.x and 2.x), rewritten around YouTube Music.
 
 - YouTube Data API key, cookies and the account's playlists; live streams.
 
-[3.0.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v3.0.0
+[1.0.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.0.0

@@ -35,7 +35,7 @@ Music Assistant has no folder for custom providers: it loads the folders of its 
 read-only:
 
 ```bash
-git clone --branch v3.0.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.0.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml
