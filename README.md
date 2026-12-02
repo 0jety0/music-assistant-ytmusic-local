@@ -15,7 +15,11 @@ providers folder, the way a Home Assistant custom component goes into `custom_co
   music video, it restarts from the official song.
 - **Discover**: two rows on the Discover page, "Découvertes" (new songs of the artists you listen to) and
   "Nouveaux artistes", from the radios of the songs heard in the last 30 days. A new artist needs two
-  seeds, a song shows once, songs heard lately are left out. Refreshed every 4 hours.
+  seeds, a song shows once, songs heard lately are left out. Refreshed every 4 hours, their songs then
+  downloaded ahead, one at a time, so a discovery plays at once.
+- **Explore**: YouTube Music's Explore page, in two more Discover rows, "Humeurs et moments" (moods, each a
+  list of playlists) and "Classements France" (top music video playlists and artists of the moment), and
+  in Browse, where "Humeurs et genres" adds the genres. In French, refreshed daily.
 - **Plays from a local cache**: one yt-dlp extraction per song, the next 3 songs of the queue downloaded
   ahead. Past the cache size (5 GB by default), the songs played the longest ago leave it.
 - **♥ on a song**: copied into the music folder as `<Artist>/<Title>.opus` (or `.m4a`), tagged from YouTube
@@ -35,7 +39,7 @@ Music Assistant has no folder for custom providers: it loads the folders of its 
 read-only:
 
 ```bash
-git clone --branch v1.0.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.1.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml
@@ -84,10 +88,10 @@ mise run check-ma   # the provider in the latest official image (Docker)
 
 | Path | What |
 |---|---|
-| `ytmusic_local/catalog.py` | YouTube Music through ytmusicapi, as typed dataclasses |
+| `ytmusic_local/catalog.py` | YouTube Music through ytmusicapi, as typed dataclasses (catalog, Explore page) |
 | `ytmusic_local/audio.py` | yt-dlp download and the on-disk cache |
 | `ytmusic_local/items.py` | Catalog items as Music Assistant media items |
-| `ytmusic_local/provider.py` | The Music Assistant side: methods it calls, events, Discover rows |
+| `ytmusic_local/provider.py` | The Music Assistant side: methods it calls, events, Discover rows, Browse |
 | `ytmusic_local/discover.py` | Discover ranking (pure functions) |
 | `ytmusic_local/library_*.py`, `lyrics.py`, `playlist_import.py` | Library copy, index, trash, covers, lyrics, playlist import |
 | `scripts/check-official-image.sh`, `check_ma_api.py` | Run the official image with the provider mounted, check the API it uses |

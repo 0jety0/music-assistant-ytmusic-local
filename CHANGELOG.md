@@ -2,6 +2,21 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-02
+
+### Added
+
+- YouTube Music's Explore page, without an account: moods and genres (each a list of playlists) and the
+  charts of the country (top music video playlists, artists of the moment), in two Discover rows,
+  "Humeurs et moments" and "Classements France", and in Browse ("Humeurs et genres" adds the genres).
+- The songs of the Discover rows are downloaded ahead, one at a time: a discovery plays at once instead
+  of after its extraction (about 7.5 s).
+
+### Fixed
+
+- A guest artist credited without a channel no longer disappears from its song (Music Assistant logged
+  "Unable to fetch artist details ... not found" and dropped it): it shows with its name alone.
+
 ## [1.0.0] - 2026-12-02
 
 First version of this provider, `ytmusic_local`. It replaces the YouTube provider used before on the home
@@ -25,4 +40,5 @@ server (its versions 1.x and 2.x), rewritten around YouTube Music.
 
 - YouTube Data API key, cookies and the account's playlists; live streams.
 
+[1.1.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.1.0
 [1.0.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.0.0

@@ -17,7 +17,12 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
 - **Découvrir** : deux lignes sur la page Découvrir, « Découvertes » (nouveaux titres des artistes que tu
   écoutes) et « Nouveaux artistes », tirées des radios des titres écoutés ces 30 derniers jours. Un nouvel
   artiste doit être proposé par deux graines, une chanson n'apparaît qu'une fois, les titres écoutés
-  récemment sont écartés. Recalculées toutes les 4 heures.
+  récemment sont écartés. Recalculées toutes les 4 heures, leurs titres alors téléchargés à l'avance, un par
+  un : une découverte démarre tout de suite.
+- **Explorer** : la page Explorer de YouTube Music, dans deux autres lignes de Découvrir, « Humeurs et
+  moments » (humeurs, chacune une liste de playlists) et « Classements France » (playlists des clips les
+  plus vus et artistes du moment), et dans Parcourir, où « Humeurs et genres » ajoute les genres. En
+  français, mis à jour chaque jour.
 - **Lecture depuis un cache local** : une seule extraction yt-dlp par titre, les 3 titres suivants de la
   file téléchargés à l'avance. Au-delà de la taille du cache (5 Go par défaut), les titres écoutés il y a le
   plus longtemps en sortent.
@@ -41,7 +46,7 @@ Music Assistant n'a pas de dossier pour les providers personnels : il charge les
 lecture seule :
 
 ```bash
-git clone --branch v1.0.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.1.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml
