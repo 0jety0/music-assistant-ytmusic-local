@@ -226,6 +226,14 @@ class AudioSource:
             task.add_done_callback(self._prefetches.discard)
             task.add_done_callback(_log_prefetch_error)
 
+    async def download_in_turn(self, video_ids: list[str]) -> None:
+        """Download these songs one at a time, so as not to hammer YouTube; failures are skipped."""
+        for video_id in video_ids:
+            try:
+                await self.get(video_id)
+            except Exception as err:  # noqa: BLE001 - one failed song must not stop the others
+                _LOGGER.debug("Download of %s skipped: %s", video_id, err)
+
     def close(self) -> None:
         """Cancel the prefetches and downloads (the provider unloads)."""
         for task in [*self._prefetches, *self._downloads.values()]:

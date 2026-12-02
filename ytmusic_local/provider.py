@@ -515,6 +515,9 @@ class YTMusicLocalProvider(MusicProvider):
                 "discover_new": self._items.songs(new),
             }
             self._discover_time = time.time()
+            # Downloaded ahead, so a discovery starts at once instead of after its extraction.
+            songs = [track.item_id for row in self._discover_rows.values() for track in row]
+            self._spawn(self._audio.download_in_turn(songs))
             self.logger.info(
                 "Discoveries from %d seeds: %d songs of known artists, %d of new artists",
                 len(seeds),

@@ -67,6 +67,16 @@ def test_two_plays_of_the_same_song_share_one_download(
     assert youtube.extractions == 1
 
 
+def test_download_in_turn_fetches_one_song_at_a_time_and_skips_unavailable_ones(
+    source: AudioSource, youtube: FakeYouTube
+) -> None:
+    asyncio.run(source.download_in_turn([VIDEO, "xxxxxxxxxxx", OTHER]))
+
+    assert source.cache.get(VIDEO) is not None
+    assert source.cache.get(OTHER) is not None
+    assert youtube.most_running == 1
+
+
 def test_a_failed_extraction_is_tried_once_more(source: AudioSource, youtube: FakeYouTube) -> None:
     youtube.failures = 1
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
@@ -48,6 +49,8 @@ class FakeYouTube:
         self.extractions = 0
         self.failures = 0  # extractions failing before the next one succeeds
         self.options: list[dict[str, Any]] = []  # of each downloader built
+        self.running = 0  # extractions under way
+        self.most_running = 0  # most extractions under way at the same time
 
     def __call__(self, options: dict[str, Any]) -> FakeYoutubeDL:
         self.options.append(options)
@@ -68,7 +71,17 @@ class FakeYoutubeDL:
         return None
 
     def extract_info(self, url: str, download: bool) -> dict[str, Any] | None:
-        self.youtube.extractions += 1
+        youtube = self.youtube
+        youtube.extractions += 1
+        youtube.running += 1
+        youtube.most_running = max(youtube.most_running, youtube.running)
+        try:
+            time.sleep(0.01)  # long enough for downloads started together to overlap
+            return self._extract(url)
+        finally:
+            youtube.running -= 1
+
+    def _extract(self, url: str) -> dict[str, Any] | None:
         if self.youtube.failures:
             self.youtube.failures -= 1
             raise RuntimeError("HTTP Error 403: Forbidden")
