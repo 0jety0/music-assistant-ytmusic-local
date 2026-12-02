@@ -20,7 +20,8 @@ providers folder, the way a Home Assistant custom component goes into `custom_co
   ahead. Past the cache size (5 GB by default), the songs played the longest ago leave it.
 - **♥ on a song**: copied into the music folder as `<Artist>/<Title>.opus` (or `.m4a`), tagged from YouTube
   Music (artists, title, album, year, cover), with synced lyrics from LRCLIB in `<Title>.lrc`. A song already
-  in the library (same recording, or the same file moved by beets) is not copied again.
+  in the library (same recording, or the same file moved by beets) is not copied again. Removing the ♥
+  later keeps the file and the track in the library; to delete it, use "Remove from library" (below).
 - **♥ on a playlist**: imported once into the music folder, listed in `<library>/Playlists/<name>.m3u`.
 - **Remove from library** (a local file): moved to `<library>/.trash` and out of the `.m3u` playlists,
   purged after 30 days.

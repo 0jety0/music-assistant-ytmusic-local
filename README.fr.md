@@ -24,7 +24,8 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
 - **♥ sur un titre** : copié dans le dossier de musique en `<Artiste>/<Titre>.opus` (ou `.m4a`), tagué
   depuis YouTube Music (artistes, titre, album, année, pochette), avec les paroles synchronisées de LRCLIB
   dans `<Titre>.lrc`. Un titre déjà dans la bibliothèque (même enregistrement, ou même fichier déplacé par
-  beets) n'est pas recopié.
+  beets) n'est pas recopié. Retirer le ♥ ensuite garde le fichier et le titre dans la bibliothèque ; pour le
+  supprimer, utiliser « Retirer de la bibliothèque » (ci-dessous).
 - **♥ sur une playlist** : importée une fois dans le dossier de musique, listée dans
   `<bibliothèque>/Playlists/<nom>.m3u`.
 - **Retirer de la bibliothèque** (un fichier local) : déplacé dans `<bibliothèque>/.trash` et retiré des
