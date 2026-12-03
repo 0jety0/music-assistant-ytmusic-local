@@ -22,13 +22,22 @@ import music_assistant.providers.ytmusic_local.provider
 from music_assistant.controllers.music.controller import MusicController
 from music_assistant.controllers.music.media.albums import AlbumsController
 from music_assistant.controllers.music.media.base import MediaControllerBase
+from music_assistant.controllers.music.media.playlists import PlaylistController
 from music_assistant.controllers.player_queues.controller import PlayerQueuesController
 from music_assistant.helpers.database import DatabaseConnection
 from music_assistant.mass import MusicAssistant
 from music_assistant.models.music_provider import MusicProvider
 from music_assistant_models.config_entries import ConfigActionResult
 from music_assistant_models.enums import EventType, PlaybackState, ProviderFeature
-from music_assistant_models.media_items import BrowseFolder, MediaItemImage, RecommendationFolder
+from music_assistant_models.event import MassEvent
+from music_assistant_models.media_items import (
+    BrowseFolder,
+    MediaItemImage,
+    Playlist,
+    ProviderMapping,
+    RecommendationFolder,
+    Track,
+)
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem
 
@@ -43,6 +52,7 @@ METHODS = {
     ],
     MediaControllerBase: ["iter_library_items"],
     AlbumsController: ["tracks"],
+    PlaylistController: ["tracks"],
     DatabaseConnection: ["update"],
     PlayerQueuesController: ["all", "get_next_item"],
     # Methods of the provider that Music Assistant calls.
@@ -65,6 +75,12 @@ FIELDS = {
     PlayerQueue: ["queue_id", "current_index", "state"],
     QueueItem: ["queue_item_id", "media_item"],
     ConfigActionResult: ["message"],
+    # The copies (provider._on_item_saved): which event, on which song or playlist, of which
+    # providers.
+    MassEvent: ["event", "data"],
+    Track: ["favorite", "provider_mappings"],
+    Playlist: ["item_id", "provider", "name", "is_editable", "provider_mappings"],
+    ProviderMapping: ["item_id", "provider_domain", "provider_instance"],
 }
 EVENTS = ["MEDIA_ITEM_ADDED", "MEDIA_ITEM_UPDATED", "MEDIA_ITEM_DELETED"]
 FEATURES = [

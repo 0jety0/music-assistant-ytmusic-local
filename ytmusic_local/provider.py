@@ -1,8 +1,9 @@
 """YouTube Music Local provider: the Music Assistant side.
 
 Reads YouTube Music through catalog.Catalog and plays songs from audio.AudioSource. On top:
-- ♥ on a song: copied into the library folder (library_export);
-- ♥ on a playlist: imported once into the library (playlist_import);
+- ♥ on a song, or a song added to one of the user's playlists: copied into the library
+  folder (library_export); everything else stays in the cache;
+- ♥ on a YouTube Music playlist: imported once into the library (playlist_import);
 - "Remove from library" on a local file: moved to the trash (library_trash);
 - Discover rows from the songs heard lately (discover);
 - YouTube Music's Explore page (moods, genres, charts) in Browse and in two Discover rows;
@@ -60,6 +61,9 @@ from .library_trash import move_to_trash, purge_trash, remove_from_playlists
 from .playlist_import import Job, PlaylistImporter
 
 LOCAL_FILES = "filesystem_local"
+# Playlists the user makes: in Music Assistant ("builtin", also holds its generated ones, not
+# editable) or .m3u files. Not the smart ones: their rules pick the songs.
+USER_PLAYLIST_PROVIDERS = ("builtin", LOCAL_FILES)
 DAY = 24 * 3600
 PLAYLIST_SIZE = 500
 PREFETCH_AHEAD = 3  # songs of the queue downloaded ahead
@@ -125,6 +129,7 @@ class YTMusicLocalProvider(MusicProvider):
         self._audio = AudioSource(cache, yt_dlp.YoutubeDL)
         self._tasks: set[asyncio.Task[Any]] = set()
         self._exported: set[str] = set()  # video IDs copied (or being copied) this session
+        self._copy_lock = asyncio.Lock()
         self._discover_rows: dict[str, list[Track]] | None = None
         self._discover_time = 0.0
         self._discover_lock = asyncio.Lock()
@@ -296,10 +301,10 @@ class YTMusicLocalProvider(MusicProvider):
         self.logger.info("Using yt-dlp %s", yt_dlp.version.__version__)
         return yt_dlp
 
-    # --- library: ♥ copies, playlist imports, trash, images ---
+    # --- library: copies (♥, user playlists), playlist imports, trash, images ---
 
     async def _start_library_features(self, library_dir: Path) -> None:
-        self.logger.info("Songs given a ♥ are copied to %s", library_dir)
+        self.logger.info("Songs given a ♥ or added to a playlist are copied to %s", library_dir)
         self._importer = PlaylistImporter(
             self._catalog,
             self._audio,
@@ -320,7 +325,7 @@ class YTMusicLocalProvider(MusicProvider):
         self._spawn(self._clean_library_images_regularly())
 
     async def library_add(self, item: Any) -> bool:
-        """♥ on a playlist: import its songs into the library, once."""
+        """♥ on a YouTube Music playlist: import its songs into the library, once."""
         if not self._importer or item.media_type != MediaType.PLAYLIST:
             return False
         self._importer.add(Job(playlist_id=item.item_id, name=item.name))
@@ -333,31 +338,95 @@ class YTMusicLocalProvider(MusicProvider):
         return True
 
     async def _on_item_saved(self, event: MassEvent) -> None:
-        """A song given a ♥ is copied to the library, even never played."""
-        item = event.data
-        if not (isinstance(item, Track) and item.favorite):
-            return
-        video_id = self._video_id(item)
-        if video_id and video_id not in self._exported:
-            self._exported.add(video_id)
-            self._spawn(self._copy_to_library(video_id))
+        """Songs kept by the user are copied to the library, even never played; they stay there.
 
-    async def _copy_to_library(self, video_id: str) -> None:
-        """Download the song if needed, then copy it; a failure is only logged."""
-        assert self._library_dir is not None
+        Kept = given a ♥, or added to one of the user's playlists. A ♥ on a song outside the
+        library first adds it to the library (MEDIA_ITEM_ADDED), then marks it favorite
+        (MEDIA_ITEM_UPDATED): either one is enough ("Add to library" counts as a ♥). Adding
+        songs to a playlist updates the playlist (MEDIA_ITEM_UPDATED). Nothing else brings
+        this provider's songs there: a search, a play or a download to the cache does not.
+        Removing the ♥ or the song from the playlist keeps the file. (A ♥ on a YouTube Music
+        playlist imports it: see library_add.)
+        """
+        item = event.data
+        if isinstance(item, Playlist):
+            if item.is_editable and any(
+                m.provider_domain in USER_PLAYLIST_PROVIDERS for m in item.provider_mappings
+            ):
+                self._spawn(self._copy_playlist_songs(item))
+            return
+        if not isinstance(item, Track):
+            return
+        if not (item.favorite or event.event == EventType.MEDIA_ITEM_ADDED):
+            return
+        if video_ids := self._songs_to_copy([item]):
+            self._spawn(self._copy_songs(video_ids))
+
+    async def _copy_playlist_songs(self, playlist: Playlist) -> None:
+        """Copy the songs of this provider that are in the user's playlist."""
         try:
+            tracks = [
+                item
+                async for item in self.mass.music.playlists.tracks(
+                    playlist.item_id, playlist.provider, force_refresh=True
+                )
+                if isinstance(item, Track)
+            ]
+        except Exception as err:  # noqa: BLE001 - tried again at the playlist's next change
+            self.logger.warning("Songs of playlist %s not read: %s", playlist.name, err)
+            return
+        if video_ids := self._songs_to_copy(tracks):
+            self.logger.info("Playlist %s: %d song(s) to copy", playlist.name, len(video_ids))
+            await self._copy_songs(video_ids)
+
+    def _songs_to_copy(self, tracks: list[Track]) -> list[str]:
+        """Video IDs of these songs to copy: not a library file yet, nor copied this session."""
+        video_ids = []
+        for track in tracks:
+            if any(m.provider_domain == LOCAL_FILES for m in track.provider_mappings):
+                continue  # already a library file: no need to ask YouTube Music
+            video_id = self._video_id(track)
+            if video_id and video_id not in self._exported:
+                self._exported.add(video_id)
+                video_ids.append(video_id)
+        return video_ids
+
+    async def _copy_songs(self, video_ids: list[str]) -> None:
+        """Copy these songs one at a time (stay polite with YouTube), then scan the new files.
+
+        Music Assistant does not watch the music folder: without the scan, a copy shows only at
+        the next scheduled sync, and cannot be added to an .m3u playlist until then.
+        """
+        copied = False
+        async with self._copy_lock:
+            for video_id in video_ids:
+                copied |= await self._copy_to_library(video_id)
+        if copied:
+            await self._rescan_library()
+
+    async def _copy_to_library(self, video_id: str) -> bool:
+        """Download the song if needed, then copy it; a failure is only logged.
+
+        Return whether a new file was written.
+        """
+        assert self._library_dir is not None
+        library = LibraryFolder(self._library_dir)
+        try:
+            if await asyncio.to_thread(library.find, video_id):
+                return False  # copied before, maybe moved since (beets)
             song = await asyncio.to_thread(self._catalog.song, video_id)
             if twin := await self._library_twin(song):
                 self.logger.info("%s not copied: already in the library as %s", song.title, twin)
-                return
+                return False
             audio = await self._audio.get(video_id)
-            path = await asyncio.to_thread(LibraryFolder(self._library_dir).copy, song, audio)
+            path = await asyncio.to_thread(library.copy, song, audio)
         except Exception as err:  # noqa: BLE001 - a copy must never break playback
             self._exported.discard(video_id)
             self.logger.warning("Copy of %s to the library failed: %s", video_id, err)
-            return
+            return False
         if path:
             self.logger.info("Copied to the library: %s", path)
+        return path is not None
 
     async def _library_twin(self, song: Song) -> str | None:
         """The library file of the same recording (see discover.same_song), if any."""
