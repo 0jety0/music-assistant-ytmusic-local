@@ -39,6 +39,8 @@ providers folder, the way a Home Assistant custom component goes into `custom_co
 - **Remove from library** (a local file): moved to `<library>/.trash` and out of the `.m3u` playlists,
   purged after 30 days.
 - **Covers after a move**: library images pointing to a moved file are removed every hour.
+- **Music folder re-read every hour** (Music Assistant does it every 12 hours): songs tagged by beets at
+  night or put back by hand show in the library, and in the smart playlists, within the hour.
 - Videos longer than 12 minutes and live streams are not played.
 
 ## Install
@@ -48,7 +50,7 @@ Music Assistant has no folder for custom providers: it loads the folders of its 
 read-only:
 
 ```bash
-git clone --branch v1.2.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.3.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml

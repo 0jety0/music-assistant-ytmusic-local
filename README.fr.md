@@ -45,6 +45,9 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
   playlists `.m3u`, supprimé après 30 jours.
 - **Pochettes après un déplacement** : les images de la bibliothèque qui pointent vers un fichier déplacé
   sont retirées toutes les heures.
+- **Dossier de musique relu toutes les heures** (Music Assistant le fait toutes les 12 heures) : les
+  titres tagués par beets la nuit ou remis à la main arrivent dans la bibliothèque, et dans les playlists
+  intelligentes, dans l'heure.
 - Les vidéos de plus de 12 minutes et les directs ne sont pas lus.
 
 ## Installer
@@ -54,7 +57,7 @@ Music Assistant n'a pas de dossier pour les providers personnels : il charge les
 lecture seule :
 
 ```bash
-git clone --branch v1.2.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.3.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml

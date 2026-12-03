@@ -2,6 +2,14 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-03
+
+### Added
+
+- The music folder is re-read every hour: Music Assistant does it every 12 hours only, so songs tagged by
+  beets at night or put back by hand missed the library, and the smart playlists, until then. A scan only
+  re-reads new and changed files.
+
 ## [1.2.0] - 2026-12-03
 
 Only what you keep goes to the music folder: a ♥ on a song (one click is enough now) or on a YouTube Music
@@ -63,6 +71,7 @@ server (its versions 1.x and 2.x), rewritten around YouTube Music.
 
 - YouTube Data API key, cookies and the account's playlists; live streams.
 
+[1.3.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.3.0
 [1.2.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.2.0
 [1.1.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.1.0
 [1.0.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.0.0
