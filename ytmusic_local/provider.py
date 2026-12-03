@@ -7,7 +7,8 @@ Reads YouTube Music through catalog.Catalog and plays songs from audio.AudioSour
 - "Remove from library" on a local file: moved to the trash (library_trash);
 - Discover rows from the songs heard lately (discover);
 - YouTube Music's Explore page (moods, genres, charts) in Browse and in two Discover rows;
-- library images pointing to moved files removed every hour (library_images).
+- library images pointing to moved files removed every hour (library_images);
+- the music folder re-read every hour (Music Assistant does it every 12 hours).
 """
 
 from __future__ import annotations
@@ -94,6 +95,9 @@ EXPLORE_ROWS = {
 }
 IMAGES_CLEANUP_DELAY = 120  # seconds after start, then every IMAGES_CLEANUP_INTERVAL
 IMAGES_CLEANUP_INTERVAL = 3600
+# Music Assistant re-reads the music folder every 12 hours only: files changed meanwhile (beets
+# at night, files put back by hand) missed the library and the smart playlists until then.
+MUSIC_FOLDER_RESCAN_INTERVAL = 3600  # seconds; a scan only re-reads new and changed files
 
 
 class YTMusicLocalProvider(MusicProvider):
@@ -322,7 +326,22 @@ class YTMusicLocalProvider(MusicProvider):
         ]
         if purged := await asyncio.to_thread(purge_trash, library_dir):
             self.logger.info("%s old file(s) purged from the library trash", purged)
-        self._spawn(self._clean_library_images_regularly())
+        self._spawn(
+            self._run_regularly(
+                "Library images cleanup",
+                self._clean_library_images,
+                IMAGES_CLEANUP_DELAY,
+                IMAGES_CLEANUP_INTERVAL,
+            )
+        )
+        self._spawn(
+            self._run_regularly(
+                "Music folder rescan",
+                self._rescan_library,
+                MUSIC_FOLDER_RESCAN_INTERVAL,
+                MUSIC_FOLDER_RESCAN_INTERVAL,
+            )
+        )
 
     async def library_add(self, item: Any) -> bool:
         """♥ on a YouTube Music playlist: import its songs into the library, once."""
@@ -501,14 +520,21 @@ class YTMusicLocalProvider(MusicProvider):
         if providers:
             await self.mass.music.start_sync(providers=providers)
 
-    async def _clean_library_images_regularly(self) -> None:
-        await asyncio.sleep(IMAGES_CLEANUP_DELAY)
+    async def _run_regularly(
+        self,
+        name: str,
+        job: Callable[[], Coroutine[Any, Any, None]],
+        first_delay: float,
+        interval: float,
+    ) -> None:
+        """Run job after first_delay seconds, then every interval; a failure is only logged."""
+        await asyncio.sleep(first_delay)
         while True:
             try:
-                await self._clean_library_images()
+                await job()
             except Exception as err:  # noqa: BLE001 - tried again at the next run
-                self.logger.warning("Library images cleanup failed: %s", err)
-            await asyncio.sleep(IMAGES_CLEANUP_INTERVAL)
+                self.logger.warning("%s failed: %s", name, err)
+            await asyncio.sleep(interval)
 
     async def _clean_library_images(self) -> None:
         """Drop track and album images whose local file is gone (see library_images.py).
