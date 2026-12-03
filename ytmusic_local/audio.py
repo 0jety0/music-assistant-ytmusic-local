@@ -1,10 +1,9 @@
 """Song audio: downloaded once with yt-dlp, kept in an on-disk cache, played from there.
 
-One yt-dlp extraction picks the audio format and downloads it in 10 MiB ranges
-(googlevideo throttles open-ended requests to ~32 KiB/s), then the file goes to the
-cache: one folder per video, "<video ID>/audio.<ext>" and "metadata.json". Past the size
-limit, the songs played the longest ago are removed. Two requests for the same song
-share one download.
+One yt-dlp extraction picks the audio format and downloads it, the fast way first (see
+_WAYS), then the file goes to the cache: one folder per video, "<video ID>/audio.<ext>"
+and "metadata.json". Past the size limit, the songs played the longest ago are removed.
+Two requests for the same song share one download.
 """
 
 from __future__ import annotations
@@ -84,14 +83,17 @@ class AudioCache:
         return _cached_audio(video_id, path, meta)
 
     def add(self, video_id: str, downloaded: Path, info: dict[str, Any]) -> CachedAudio:
-        """Move a finished download into the cache; metadata.json written last marks it done."""
+        """Move a finished download into the cache; metadata.json written last marks it done.
+
+        The extension is the file's: after a remux, yt-dlp's info still has the source's.
+        """
         entry = self._entry(video_id)
         entry.mkdir(parents=True, exist_ok=True)
-        path = entry / f"audio.{info['ext']}"
+        path = entry / f"audio{downloaded.suffix}"
         os.replace(downloaded, path)
         meta = {
             "audio_file": path.name,
-            "audio_ext": info["ext"],
+            "audio_ext": downloaded.suffix.lstrip("."),
             "duration": info.get("duration"),
             "audio_channels": info.get("audio_channels"),
             "asr": info.get("asr"),
@@ -152,10 +154,31 @@ def _int(value: object) -> int | None:
     return int(value) if isinstance(value, str) and value.isdigit() else None
 
 
-# Opus (WebM) first, then AAC (M4A): the formats the library export can tag.
-_AUDIO_FORMAT = "bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio/best"
-_CHUNK_SIZE = 10 * 1024 * 1024
-_ATTEMPTS = 2  # YouTube sometimes answers 403 to a first try
+# The ways to download a song, tried in order; each gives a format the library export can
+# tag (.m4a or Opus in .webm). Measured on the home server, 2026-12 (yt-dlp 2026.11.23):
+# - fast: the visionOS client's AAC (HLS itag 234, ~130 kb/s), remuxed to .m4a: ~2.5 s.
+#   This client needs no JavaScript challenge and YouTube serves its audio at once;
+# - usual (the fallback, also when YouTube answers 403 to a first try): yt-dlp's default
+#   clients, Opus first (~140 kb/s). YouTube serves them only once the pre-roll ad could
+#   be skipped (~5 s): ~8 s.
+_WAYS: tuple[tuple[str, dict[str, Any]], ...] = (
+    (
+        "fast",
+        {
+            "format": "234",
+            "extractor_args": {"youtube": {"player_client": ["visionos"]}},
+            "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "m4a"}],
+        },
+    ),
+    (
+        "usual",
+        {
+            "format": "bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio/best",
+            # 10 MiB ranges: googlevideo throttles open-ended requests to ~32 KiB/s.
+            "http_chunk_size": 10 * 1024 * 1024,
+        },
+    ),
+)
 
 
 def download(
@@ -163,18 +186,17 @@ def download(
 ) -> tuple[Path, dict[str, Any]]:
     """Download a song's audio into work_dir; return the file and yt-dlp's info.
 
-    One extraction: its info is checked (live, length), then downloaded as is.
+    One extraction per way (see _WAYS): its info is checked (live, length), then downloaded.
     """
     work_dir.mkdir(parents=True, exist_ok=True)
-    options = {
-        "format": _AUDIO_FORMAT,
-        "outtmpl": str(work_dir / f"{video_id}.%(ext)s"),
-        "http_chunk_size": _CHUNK_SIZE,
-        "logger": _LOGGER,
-        "noprogress": True,
-    }
     error: Exception | None = None
-    for _ in range(_ATTEMPTS):
+    for name, way in _WAYS:
+        options = {
+            **way,
+            "outtmpl": str(work_dir / f"{video_id}.%(ext)s"),
+            "logger": _LOGGER,
+            "noprogress": True,
+        }
         try:
             with new_ydl(options) as ydl:
                 url = f"https://www.youtube.com/watch?v={video_id}"
@@ -183,9 +205,9 @@ def download(
             return Path(result["requested_downloads"][0]["filepath"]), result
         except AudioUnavailable:
             raise
-        except Exception as err:  # noqa: BLE001 - yt-dlp raises many types; tried again, then reported
+        except Exception as err:  # noqa: BLE001 - yt-dlp raises many types; next way, then reported
             error = err
-            _LOGGER.debug("Download of %s failed: %s", video_id, err)
+            _LOGGER.info("Download of %s the %s way failed: %s", video_id, name, err)
     raise AudioUnavailable(f"{video_id}: {error}") from error
 
 

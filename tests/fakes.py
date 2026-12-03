@@ -105,6 +105,15 @@ class FakeYoutubeDL:
         return {"id": video_id, **self.youtube.videos[video_id]}
 
     def process_ie_result(self, ie_result: dict[str, Any], download: bool) -> dict[str, Any]:
-        path = Path(self.options["outtmpl"].replace("%(ext)s", ie_result["ext"]))
+        # Like yt-dlp, a remux (FFmpegExtractAudio) changes the file, not the top-level "ext".
+        ext = next(
+            (
+                pp["preferredcodec"]
+                for pp in self.options.get("postprocessors", ())
+                if pp["key"] == "FFmpegExtractAudio"
+            ),
+            ie_result["ext"],
+        )
+        path = Path(self.options["outtmpl"].replace("%(ext)s", ext))
         path.write_bytes(b"audio" * 100)
         return {**ie_result, "requested_downloads": [{"filepath": str(path)}]}

@@ -34,8 +34,33 @@ def test_first_play_downloads_the_song_with_a_single_extraction(
     audio = asyncio.run(source.get(VIDEO))
 
     assert youtube.extractions == 1
-    assert audio == CachedAudio(VIDEO, source.cache.root / VIDEO / "audio.webm", 165, 2, 48000)
+    assert audio == CachedAudio(VIDEO, source.cache.root / VIDEO / "audio.m4a", 165, 2, 48000)
     assert audio.path.read_bytes() == b"audio" * 100
+
+
+def test_a_song_is_first_fetched_the_fast_way_without_the_ad_wait(
+    source: AudioSource, youtube: FakeYouTube
+) -> None:
+    # The visionOS client's AAC (HLS itag 234) is served at once, remuxed to .m4a.
+    asyncio.run(source.get(VIDEO))
+
+    (options,) = youtube.options
+    assert options["extractor_args"] == {"youtube": {"player_client": ["visionos"]}}
+    assert options["format"] == "234"
+    assert {"key": "FFmpegExtractAudio", "preferredcodec": "m4a"} in options["postprocessors"]
+
+
+def test_the_usual_way_is_the_fallback_when_the_fast_one_fails(
+    source: AudioSource, youtube: FakeYouTube
+) -> None:
+    youtube.failures = 1
+
+    audio = asyncio.run(source.get(VIDEO))
+
+    _, usual = youtube.options
+    assert "extractor_args" not in usual  # yt-dlp's default clients
+    assert usual["format"].startswith("bestaudio[acodec=opus]")
+    assert audio.path.name == "audio.webm"
 
 
 def test_downloads_land_in_the_cache_folder_so_moving_them_stays_on_one_disk(
@@ -89,14 +114,6 @@ def test_download_in_turn_leaves_cached_songs_as_they_are(
 
     assert sidecar.stat().st_mtime == 1_000_000
     assert youtube.extractions == 1
-
-
-def test_a_failed_extraction_is_tried_once_more(source: AudioSource, youtube: FakeYouTube) -> None:
-    youtube.failures = 1
-
-    audio = asyncio.run(source.get(VIDEO))
-
-    assert audio.path.exists()
 
 
 def test_a_song_longer_than_twelve_minutes_is_not_played(
