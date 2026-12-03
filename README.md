@@ -20,13 +20,22 @@ providers folder, the way a Home Assistant custom component goes into `custom_co
 - **Explore**: YouTube Music's Explore page, in two more Discover rows, "Humeurs et moments" (moods, each a
   list of playlists) and "Classements France" (top music video playlists and artists of the moment), and
   in Browse, where "Humeurs et genres" adds the genres. In French, refreshed daily.
-- **Plays from a local cache**: one yt-dlp extraction per song, the next 3 songs of the queue downloaded
-  ahead. Past the cache size (5 GB by default), the songs played the longest ago leave it.
-- **♥ on a song**: copied into the music folder as `<Artist>/<Title>.opus` (or `.m4a`), tagged from YouTube
-  Music (artists, title, album, year, cover), with synced lyrics from LRCLIB in `<Title>.lrc`. A song already
-  in the library (same recording, or the same file moved by beets) is not copied again. Removing the ♥
-  later keeps the file and the track in the library; to delete it, use "Remove from library" (below).
-- **♥ on a playlist**: imported once into the music folder, listed in `<library>/Playlists/<name>.m3u`.
+- **Plays from a local cache**: one yt-dlp extraction per song, about 2.5 s (AAC ~130 kb/s from YouTube's
+  visionOS client, served at once; else yt-dlp's default clients, Opus, about 8 s as YouTube makes them
+  wait for the pre-roll ad), the next 3 songs of the queue downloaded ahead. Past the cache size (5 GB by
+  default), the songs played the longest ago leave it. Searching, playing or downloading ahead only ever
+  fills the cache, never the music folder.
+- **♥ on a song**: the first ♥ (or "Add to library") copies it into the music folder as
+  `<Artist>/<Title>.m4a` (or `.opus`), tagged from YouTube Music (artists, title, album, year, cover), with
+  synced lyrics from LRCLIB in `<Title>.lrc`. A song already in the library (same recording, or the same
+  file moved by beets) is not copied again. Removing the ♥ later keeps the file and the track in the
+  library; to delete it, use "Remove from library" (below).
+- **Added to a playlist**: a song added to one of your playlists made in Music Assistant is copied the same
+  way (removing it from the playlist keeps the file). Music Assistant only accepts local files in an
+  `.m3u` playlist: give the song a ♥ first, it can be added a few seconds later, once copied (the music
+  folder is scanned after each copy).
+- **♥ on a YouTube Music playlist**: imported once into the music folder, listed in
+  `<library>/Playlists/<name>.m3u`.
 - **Remove from library** (a local file): moved to `<library>/.trash` and out of the `.m3u` playlists,
   purged after 30 days.
 - **Covers after a move**: library images pointing to a moved file are removed every hour.
@@ -39,7 +48,7 @@ Music Assistant has no folder for custom providers: it loads the folders of its 
 read-only:
 
 ```bash
-git clone --branch v1.1.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.2.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml

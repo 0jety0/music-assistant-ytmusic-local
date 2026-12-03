@@ -2,6 +2,29 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-03
+
+Only what you keep goes to the music folder: a ♥ on a song (one click is enough now) or on a YouTube Music
+playlist, or a song added to one of your playlists. Everything else (search, plays, songs downloaded ahead)
+stays in the cache.
+
+### Added
+
+- A song added to one of your playlists made in Music Assistant is copied into the music folder too (not
+  the smart or generated playlists). Copies run one at a time, then the music folder is scanned, so a
+  copied song shows in Music Assistant at once and can be added to an `.m3u` playlist (Music Assistant
+  only accepts local files there).
+
+### Changed
+
+- A song is copied into the music folder on its first ♥: in Music Assistant, a ♥ on a song outside the
+  library first adds it to the library, and only a second ♥ marked it favorite. Adding it to the library
+  ("Add to library", or that first ♥) is now enough. Removing the ♥ later still keeps the file.
+- Songs download about three times faster: about 2.5 s instead of 7.5 to 8.5 s before the first play.
+  They come first from YouTube's visionOS client (AAC ~130 kb/s, remuxed to `.m4a`), served at once and
+  with no JavaScript challenge, then, if that fails, from yt-dlp's default clients as before (Opus;
+  YouTube makes them wait for the pre-roll ad, about 5 s). New library copies are `.m4a` files then.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added
@@ -40,5 +63,6 @@ server (its versions 1.x and 2.x), rewritten around YouTube Music.
 
 - YouTube Data API key, cookies and the account's playlists; live streams.
 
+[1.2.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.2.0
 [1.1.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.1.0
 [1.0.0]: https://github.com/0jety0/music-assistant-ytmusic-local/releases/tag/v1.0.0

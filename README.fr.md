@@ -23,15 +23,23 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
   moments » (humeurs, chacune une liste de playlists) et « Classements France » (playlists des clips les
   plus vus et artistes du moment), et dans Parcourir, où « Humeurs et genres » ajoute les genres. En
   français, mis à jour chaque jour.
-- **Lecture depuis un cache local** : une seule extraction yt-dlp par titre, les 3 titres suivants de la
-  file téléchargés à l'avance. Au-delà de la taille du cache (5 Go par défaut), les titres écoutés il y a le
-  plus longtemps en sortent.
-- **♥ sur un titre** : copié dans le dossier de musique en `<Artiste>/<Titre>.opus` (ou `.m4a`), tagué
-  depuis YouTube Music (artistes, titre, album, année, pochette), avec les paroles synchronisées de LRCLIB
-  dans `<Titre>.lrc`. Un titre déjà dans la bibliothèque (même enregistrement, ou même fichier déplacé par
-  beets) n'est pas recopié. Retirer le ♥ ensuite garde le fichier et le titre dans la bibliothèque ; pour le
-  supprimer, utiliser « Retirer de la bibliothèque » (ci-dessous).
-- **♥ sur une playlist** : importée une fois dans le dossier de musique, listée dans
+- **Lecture depuis un cache local** : une seule extraction yt-dlp par titre, environ 2,5 s (AAC ~130 kb/s
+  du client visionOS de YouTube, servi tout de suite ; sinon les clients par défaut de yt-dlp, Opus, environ
+  8 s car YouTube les fait attendre la pub de début), les 3 titres suivants de la file téléchargés à
+  l'avance. Au-delà de la taille du cache (5 Go par défaut), les titres écoutés il y a le plus longtemps en
+  sortent. Une recherche, une écoute ou un téléchargement à l'avance ne remplit que le cache, jamais le
+  dossier de musique.
+- **♥ sur un titre** : le premier ♥ (ou « Ajouter à la bibliothèque ») le copie dans le dossier de musique
+  en `<Artiste>/<Titre>.m4a` (ou `.opus`), tagué depuis YouTube Music (artistes, titre, album, année,
+  pochette), avec les paroles synchronisées de LRCLIB dans `<Titre>.lrc`. Un titre déjà dans la
+  bibliothèque (même enregistrement, ou même fichier déplacé par beets) n'est pas recopié. Retirer le ♥
+  ensuite garde le fichier et le titre dans la bibliothèque ; pour le supprimer, utiliser « Retirer de la
+  bibliothèque » (ci-dessous).
+- **Ajouté à une playlist** : un titre ajouté à une de tes playlists créées dans Music Assistant est copié
+  de la même façon (le retirer de la playlist garde le fichier). Music Assistant n'accepte que des fichiers
+  locaux dans une playlist `.m3u` : mettre d'abord un ♥, le titre peut y être ajouté quelques secondes
+  plus tard, une fois copié (le dossier de musique est relu après chaque copie).
+- **♥ sur une playlist YouTube Music** : importée une fois dans le dossier de musique, listée dans
   `<bibliothèque>/Playlists/<nom>.m3u`.
 - **Retirer de la bibliothèque** (un fichier local) : déplacé dans `<bibliothèque>/.trash` et retiré des
   playlists `.m3u`, supprimé après 30 jours.
@@ -46,7 +54,7 @@ Music Assistant n'a pas de dossier pour les providers personnels : il charge les
 lecture seule :
 
 ```bash
-git clone --branch v1.1.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.2.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml
