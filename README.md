@@ -20,7 +20,7 @@ providers folder, the way a Home Assistant custom component goes into `custom_co
 - **Explore**: YouTube Music's Explore page, in two more Discover rows, "Humeurs et moments" (moods, each a
   list of playlists) and "Classements France" (top music video playlists and artists of the moment), and
   in Browse, where "Humeurs et genres" adds the genres. In French, refreshed daily.
-- **Plays from a local cache**: one yt-dlp extraction per song, about 2.5 s (AAC ~130 kb/s from YouTube's
+- **Plays from a local cache**: one yt-dlp extraction per song, about 1.8 s (AAC ~130 kb/s from YouTube's
   visionOS client, served at once; else yt-dlp's default clients, Opus, about 8 s as YouTube makes them
   wait for the pre-roll ad), the next 3 songs of the queue downloaded ahead. Past the cache size (5 GB by
   default), the songs played the longest ago leave it. Searching, playing or downloading ahead only ever
@@ -50,7 +50,7 @@ Music Assistant has no folder for custom providers: it loads the folders of its 
 read-only:
 
 ```bash
-git clone --branch v1.3.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.4.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml

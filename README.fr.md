@@ -23,7 +23,7 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
   moments » (humeurs, chacune une liste de playlists) et « Classements France » (playlists des clips les
   plus vus et artistes du moment), et dans Parcourir, où « Humeurs et genres » ajoute les genres. En
   français, mis à jour chaque jour.
-- **Lecture depuis un cache local** : une seule extraction yt-dlp par titre, environ 2,5 s (AAC ~130 kb/s
+- **Lecture depuis un cache local** : une seule extraction yt-dlp par titre, environ 1,8 s (AAC ~130 kb/s
   du client visionOS de YouTube, servi tout de suite ; sinon les clients par défaut de yt-dlp, Opus, environ
   8 s car YouTube les fait attendre la pub de début), les 3 titres suivants de la file téléchargés à
   l'avance. Au-delà de la taille du cache (5 Go par défaut), les titres écoutés il y a le plus longtemps en
@@ -57,7 +57,7 @@ Music Assistant n'a pas de dossier pour les providers personnels : il charge les
 lecture seule :
 
 ```bash
-git clone --branch v1.3.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.4.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml

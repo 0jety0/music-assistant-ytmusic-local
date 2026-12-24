@@ -2,6 +2,28 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-24
+
+Faster search and first play. Median of 5 songs in Music Assistant's official image: search 0.4 s
+instead of 1.6 s, from the click to the audio 2.4 s instead of 4.5 s.
+
+### Changed
+
+- Search asks YouTube Music for songs, artists, albums and playlists at the same time, not one after
+  the other.
+- Music Assistant reads the song, its album and its artists again before playing it: an official song
+  already listed (search, radio, album...) is no longer requested again, and an artist is read without
+  its 4 MB songs playlist, now only read for its top songs.
+- The audio is downloaded 4 fragments at a time.
+- Old songs are removed from the cache after the new one starts, not before: with 1,700 cached songs on
+  the home server, that took 0.5 to 0.8 s.
+
+### Fixed
+
+- A song by a plain YouTube channel, without an artist page, lost its artist ("Unable to fetch artist
+  details ... not found" in the log), asked again at each play: it shows with the channel's name.
+- The Discover rows were computed twice at each refresh, as the page asks for both rows at once.
+
 ## [1.3.0] - 2026-12-03
 
 ### Added
