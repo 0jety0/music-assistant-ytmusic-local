@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from music_assistant_models.enums import AlbumType, ImageType, MediaType
 from music_assistant_models.media_items import ItemMapping, MediaItemImage
 
@@ -60,6 +62,24 @@ def test_songs_leaves_out_videos_longer_than_twelve_minutes() -> None:
     compilation = Song("abcdefghijk", "Best of", duration=3600)
 
     assert [track.item_id for track in ITEMS.songs([BASIQUE, compilation])] == ["8sPJf8HTi18"]
+
+
+def test_a_listed_official_song_is_remembered() -> None:
+    items = Items("ytmusic_local", "ytmusic_local--abc")
+    listed = items.track(BASIQUE)
+
+    assert items.listed_track("8sPJf8HTi18") == listed
+    assert items.listed_track("abcdefghijk") is None
+
+
+def test_a_listed_song_whose_details_may_differ_is_not_remembered() -> None:
+    # A playlist or an album gives a music video another title, artist or length than its page.
+    items = Items("ytmusic_local", "ytmusic_local--abc")
+    items.track(replace(BASIQUE, official=False))
+    items.track(replace(BASIQUE, video_id="abcdefghijk", duration=0))
+
+    assert items.listed_track("8sPJf8HTi18") is None
+    assert items.listed_track("abcdefghijk") is None
 
 
 def test_artist_keeps_its_description_and_picture() -> None:

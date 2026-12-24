@@ -19,6 +19,7 @@ class FakeYTMusic:
     watch: dict[str, list[Json]] = field(default_factory=dict)  # video ID -> next tracks
     radios: dict[str, list[Json]] = field(default_factory=dict)  # video ID -> radio tracks
     artists: dict[str, Json] = field(default_factory=dict)
+    users: dict[str, Json] = field(default_factory=dict)  # plain channels: no artist page
     albums: dict[str, Json] = field(default_factory=dict)
     playlists: dict[str, Json] = field(default_factory=dict)
     moods: dict[str, list[Json]] = field(default_factory=dict)  # section -> moods
@@ -35,7 +36,10 @@ class FakeYTMusic:
         return {"tracks": tracks[:limit]}
 
     def get_artist(self, channelId: str) -> Json:
-        return self.artists[channelId]
+        return self.artists[channelId]  # a plain channel fails to parse: KeyError
+
+    def get_user(self, channelId: str) -> Json:
+        return self.users[channelId]
 
     def get_album(self, browseId: str) -> Json:
         return self.albums[browseId]

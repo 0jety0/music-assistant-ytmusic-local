@@ -25,6 +25,7 @@ _YTM = "https://music.youtube.com"
 # Browse paths of the Explore page: explore, explore/<section number>, explore/<section>/<mood params>.
 # Nested, so that each parent (Music Assistant's ".." and breadcrumb) is the listing above.
 EXPLORE = "explore"
+LISTED_MAX = 5000  # songs remembered by Items.listed_track
 _ALBUM_TYPES = {
     catalog.Release.ALBUM: AlbumType.ALBUM,
     catalog.Release.SINGLE: AlbumType.SINGLE,
@@ -38,8 +39,22 @@ class Items:
     def __init__(self, domain: str, instance_id: str) -> None:
         self._domain = domain
         self._instance_id = instance_id
+        self._listed: dict[str, catalog.Song] = {}  # by video ID
+
+    def listed_track(self, video_id: str) -> Track | None:
+        """The track of an official song listed before (search, radio, album...), if any.
+
+        Music Assistant reads a song again before playing it: this saves the request (~0.7 s).
+        Official songs only: a music video has another title, artist or length on its own page.
+        """
+        song = self._listed.get(video_id)
+        return self.track(song) if song else None
 
     def track(self, song: catalog.Song) -> Track:
+        if song.official and song.duration:
+            if len(self._listed) >= LISTED_MAX:
+                self._listed.clear()
+            self._listed[song.video_id] = song
         return Track(
             item_id=song.video_id,
             provider=self._instance_id,

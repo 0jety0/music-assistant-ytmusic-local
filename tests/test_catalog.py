@@ -74,7 +74,7 @@ def test_song_unknown_to_youtube_music_is_not_found() -> None:
         catalog.song("xxxxxxxxxxx")
 
 
-def test_artist_has_its_songs_playlist_as_top_songs_and_its_albums_and_singles() -> None:
+def test_artist_has_its_albums_and_singles_and_its_songs_playlist_as_top_songs() -> None:
     client = FakeYTMusic(
         artists={
             "UCUvTgU3Ph690heH5EVhomCg": {
@@ -97,18 +97,53 @@ def test_artist_has_its_songs_playlist_as_top_songs_and_its_albums_and_singles()
         playlists={"OLAK5uy_songs": {"title": "Songs", "tracks": [CLIP, BASIQUE]}},
     )
 
-    artist = Catalog(client).artist("UCUvTgU3Ph690heH5EVhomCg")
+    catalog = Catalog(client)
+
+    artist = catalog.artist("UCUvTgU3Ph690heH5EVhomCg")
 
     assert (artist.name, artist.description, artist.thumbnail) == (
         "Orelsan",
         "Rappeur caennais.",
         COVER,
     )
-    assert artist.top_songs == (BASIQUE_SONG,)
     assert artist.albums == (
         AlbumRef("MPREb_album", "La fuite en avant", year=2025),
         AlbumRef("MPREb_single", "Ça fait mal", release=Release.SINGLE),
     )
+    assert catalog.top_songs("UCUvTgU3Ph690heH5EVhomCg") == [BASIQUE_SONG]
+
+
+def test_artist_does_not_read_the_songs_playlist() -> None:
+    # Music Assistant reads the artists of a song before playing it: that playlist is 4 MB.
+    page = {"name": "Orelsan", "songs": {"browseId": "VLOLAK5uy_songs", "results": []}}
+    client = FakeYTMusic(artists={"UCUvTgU3Ph690heH5EVhomCg": page})  # no such playlist: KeyError
+
+    assert Catalog(client).artist("UCUvTgU3Ph690heH5EVhomCg").name == "Orelsan"
+
+
+def test_a_plain_channel_without_an_artist_page_is_known_by_its_name() -> None:
+    client = FakeYTMusic(users={"UC8I-UIlXPNS4luC4iV7dRdQ": {"name": "Titounis"}})
+    catalog = Catalog(client)
+
+    assert catalog.artist("UC8I-UIlXPNS4luC4iV7dRdQ") == Artist(
+        "UC8I-UIlXPNS4luC4iV7dRdQ", "Titounis"
+    )
+    assert catalog.top_songs("UC8I-UIlXPNS4luC4iV7dRdQ") == []
+
+
+def test_an_artist_not_read_because_of_the_network_is_not_taken_for_a_plain_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Music Assistant keeps the answer for days: it would hide the artist's page and albums.
+    client = FakeYTMusic(users={"UCUvTgU3Ph690heH5EVhomCg": {"name": "Orelsan"}})
+
+    def offline(channel_id: str) -> Json:
+        raise ConnectionError
+
+    monkeypatch.setattr(client, "get_artist", offline)
+
+    with pytest.raises(NotFound):
+        Catalog(client).artist("UCUvTgU3Ph690heH5EVhomCg")
 
 
 def test_an_artist_credited_without_a_channel_is_known_by_its_name_alone() -> None:
@@ -116,6 +151,7 @@ def test_an_artist_credited_without_a_channel_is_known_by_its_name_alone() -> No
     catalog = Catalog(FakeYTMusic())
 
     assert catalog.artist("Alban Ivanov") == Artist(None, "Alban Ivanov")
+    assert catalog.top_songs("Alban Ivanov") == []
 
 
 def test_album_tracks_carry_the_album_cover_and_reference() -> None:

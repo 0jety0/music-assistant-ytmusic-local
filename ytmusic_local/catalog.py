@@ -38,6 +38,7 @@ class YTMusicClient(Protocol):
     def search(self, query: str, *, filter: str, limit: int) -> list[Json]: ...
     def get_watch_playlist(self, videoId: str, *, limit: int, radio: bool = False) -> Json: ...
     def get_artist(self, channelId: str) -> Json: ...
+    def get_user(self, channelId: str) -> Json: ...
     def get_album(self, browseId: str) -> Json: ...
     def get_playlist(self, playlistId: str, *, limit: int) -> Json: ...
 
@@ -99,7 +100,6 @@ class Artist:
     name: str
     thumbnail: str | None = None
     description: str | None = None
-    top_songs: tuple[Song, ...] = ()
     albums: tuple[AlbumRef, ...] = ()
 
 
@@ -189,20 +189,14 @@ class Catalog:
         return song
 
     def artist(self, channel_id: str) -> Artist:
-        """Return an artist with its top official songs, albums and singles.
+        """Return an artist with its albums and singles (its songs: top_songs).
 
         A guest credited on a song without a channel gets its name as ID (items.py): it has
         no page on YouTube Music, so it comes back with its name alone.
         """
         if not _CHANNEL_ID_RE.fullmatch(channel_id):
             return Artist(None, channel_id)
-        data = _call(self._client.get_artist, channel_id)
-        songs = data.get("songs") or {}
-        if songs_playlist := songs.get("browseId"):
-            # The artist page lists 5 songs without their length; its songs playlist has both.
-            top = self.playlist(songs_playlist.removeprefix("VL"), TOP_SONGS).tracks
-        else:
-            top = tuple(song for item in songs.get("results") or [] if (song := _song(item)))
+        data = self._artist_page(channel_id)
         releases = [
             *((data.get("albums") or {}).get("results") or []),
             *((data.get("singles") or {}).get("results") or []),
@@ -212,11 +206,32 @@ class Catalog:
             name=data.get("name") or "",
             thumbnail=_thumbnail(data),
             description=data.get("description") or None,
-            top_songs=tuple(song for song in top if song.official),
             albums=tuple(
                 _album_ref(item, item["browseId"]) for item in releases if item.get("browseId")
             ),
         )
+
+    def top_songs(self, channel_id: str) -> list[Song]:
+        """Return the top official songs of an artist, none for a guest without a channel."""
+        if not _CHANNEL_ID_RE.fullmatch(channel_id):
+            return []
+        songs = self._artist_page(channel_id).get("songs") or {}
+        if songs_playlist := songs.get("browseId"):
+            # The artist page lists 5 songs without their length; its songs playlist has both.
+            top = self.playlist(songs_playlist.removeprefix("VL"), TOP_SONGS).tracks
+        else:
+            top = tuple(song for item in songs.get("results") or [] if (song := _song(item)))
+        return [song for song in top if song.official]
+
+    def _artist_page(self, channel_id: str) -> Json:
+        """Return the artist page, or only the name of a plain channel, which has none."""
+        try:
+            return _call(self._client.get_artist, channel_id)
+        except NotFound as err:
+            # ytmusicapi raises KeyError on another kind of page; a network error is not one.
+            if not isinstance(err.__cause__, KeyError):
+                raise
+            return {"name": _call(self._client.get_user, channel_id).get("name")}
 
     def album(self, browse_id: str) -> Album:
         data = _call(self._client.get_album, browse_id)

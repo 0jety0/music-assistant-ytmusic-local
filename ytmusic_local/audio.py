@@ -15,7 +15,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -101,7 +101,6 @@ class AudioCache:
         temp = entry / f".{_SIDECAR}"
         temp.write_text(json.dumps(meta), encoding="utf-8")
         os.replace(temp, entry / _SIDECAR)
-        self._evict(keep=video_id)
         return _cached_audio(video_id, path, meta)
 
     def clear(self) -> int:
@@ -119,7 +118,8 @@ class AudioCache:
             raise ValueError(f"Not a YouTube video ID: {video_id!r}")
         return self.root / video_id
 
-    def _evict(self, keep: str) -> None:
+    def evict(self, keep: str) -> None:
+        """Remove the songs played the longest ago past max_bytes, never the song to keep."""
         if not self._max_bytes:
             return
         entries = []
@@ -156,7 +156,7 @@ def _int(value: object) -> int | None:
 
 # The ways to download a song, tried in order; each gives a format the library export can
 # tag (.m4a or Opus in .webm). Measured on the home server, 2026-12 (yt-dlp 2026.11.23):
-# - fast: the visionOS client's AAC (HLS itag 234, ~130 kb/s), remuxed to .m4a: ~2.5 s.
+# - fast: the visionOS client's AAC (HLS itag 234, ~130 kb/s), remuxed to .m4a: ~1.8 s.
 #   This client needs no JavaScript challenge and YouTube serves its audio at once;
 # - usual (the fallback, also when YouTube answers 403 to a first try): yt-dlp's default
 #   clients, Opus first (~140 kb/s). YouTube serves them only once the pre-roll ad could
@@ -168,6 +168,8 @@ _WAYS: tuple[tuple[str, dict[str, Any]], ...] = (
             "format": "234",
             "extractor_args": {"youtube": {"player_client": ["visionos"]}},
             "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "m4a"}],
+            # A song is 20 to 50 HLS fragments: 0.7 s one by one, 0.4 s by 4 (no better by 16).
+            "concurrent_fragment_downloads": 4,
         },
     ),
     (
@@ -229,7 +231,7 @@ class AudioSource:
         self.cache = cache
         self._new_ydl = new_ydl
         self._downloads: dict[str, asyncio.Task[CachedAudio]] = {}
-        self._prefetches: set[asyncio.Task[CachedAudio]] = set()  # asyncio keeps weak references
+        self._background: set[asyncio.Task[Any]] = set()  # asyncio keeps weak references
 
     async def get(self, video_id: str) -> CachedAudio:
         if cached := await asyncio.to_thread(self.cache.get, video_id):
@@ -245,10 +247,7 @@ class AudioSource:
     def prefetch(self, video_ids: list[str]) -> None:
         """Download these songs in the background; a failure is only logged."""
         for video_id in video_ids:
-            task = asyncio.create_task(self.get(video_id))
-            self._prefetches.add(task)
-            task.add_done_callback(self._prefetches.discard)
-            task.add_done_callback(_log_prefetch_error)
+            self._run_in_background(self.get(video_id))
 
     async def download_in_turn(self, video_ids: list[str]) -> None:
         """Download these songs one at a time, so as not to hammer YouTube; failures are skipped."""
@@ -260,8 +259,8 @@ class AudioSource:
                 _LOGGER.debug("Download of %s skipped: %s", video_id, err)
 
     def close(self) -> None:
-        """Cancel the prefetches and downloads (the provider unloads)."""
-        for task in [*self._prefetches, *self._downloads.values()]:
+        """Cancel the background tasks and downloads (the provider unloads)."""
+        for task in [*self._background, *self._downloads.values()]:
             task.cancel()
 
     async def _download(self, video_id: str) -> CachedAudio:
@@ -271,11 +270,20 @@ class AudioSource:
         work = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=self.cache.downloads))
         try:
             path, info = await asyncio.to_thread(download, self._new_ydl, video_id, work)
-            return await asyncio.to_thread(self.cache.add, video_id, path, info)
+            audio = await asyncio.to_thread(self.cache.add, video_id, path, info)
+            # Not awaited: it reads the size of every cached song, and this one is ready to play.
+            self._run_in_background(asyncio.to_thread(self.cache.evict, video_id))
+            return audio
         finally:
             await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
 
+    def _run_in_background(self, coroutine: Coroutine[Any, Any, Any]) -> None:
+        task = asyncio.create_task(coroutine)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        task.add_done_callback(_log_background_error)
 
-def _log_prefetch_error(task: asyncio.Task[CachedAudio]) -> None:
+
+def _log_background_error(task: asyncio.Task[Any]) -> None:
     if not task.cancelled() and (error := task.exception()):
-        _LOGGER.debug("Prefetch failed: %s", error)
+        _LOGGER.debug("Prefetch or cache cleanup failed: %s", error)

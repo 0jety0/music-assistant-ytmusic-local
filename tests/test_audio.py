@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,7 @@ def test_a_song_is_first_fetched_the_fast_way_without_the_ad_wait(
     assert options["extractor_args"] == {"youtube": {"player_client": ["visionos"]}}
     assert options["format"] == "234"
     assert {"key": "FFmpegExtractAudio", "preferredcodec": "m4a"} in options["postprocessors"]
+    assert options["concurrent_fragment_downloads"] > 1
 
 
 def test_the_usual_way_is_the_fallback_when_the_fast_one_fails(
@@ -90,6 +92,31 @@ def test_two_plays_of_the_same_song_share_one_download(
 
     assert first == second
     assert youtube.extractions == 1
+
+
+def test_a_song_plays_before_the_old_ones_are_removed(
+    source: AudioSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Reading the size of every cached song takes 0.5 to 0.8 s on the home server.
+    order: list[str] = []
+    played = threading.Event()
+
+    def evict(keep: str) -> None:
+        played.wait(timeout=5)
+        order.append(f"evict, keep {keep}")
+
+    monkeypatch.setattr(source.cache, "evict", evict)
+
+    async def play() -> None:
+        await source.get(VIDEO)
+        order.append("play")
+        played.set()
+        while len(order) < 2:
+            await asyncio.sleep(0.01)
+
+    asyncio.run(play())
+
+    assert order == ["play", f"evict, keep {VIDEO}"]
 
 
 def test_download_in_turn_fetches_one_song_at_a_time_and_skips_unavailable_ones(
@@ -159,6 +186,7 @@ def test_cache_removes_the_songs_played_the_longest_ago_past_its_size(tmp_path: 
         downloaded.write_bytes(b"x" * 600)
         cache.add(video_id, downloaded, INFO)
         os.utime(cache.root / video_id / "metadata.json", (number, number))  # VIDEO played first
+    cache.evict(keep=OTHER)
 
     assert cache.get(VIDEO) is None
     assert cache.get(OTHER) is not None

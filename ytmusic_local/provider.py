@@ -159,24 +159,29 @@ class YTMusicLocalProvider(MusicProvider):
     async def search(
         self, search_query: str, media_types: list[MediaType], limit: int = 5
     ) -> SearchResults:
-        results = SearchResults()
-        if MediaType.TRACK in media_types:
-            results.tracks = self._items.songs(
-                await self._read(self._catalog.search_songs, search_query, limit)
-            )
-        if MediaType.ARTIST in media_types:
-            artists = await self._read(self._catalog.search_artists, search_query, limit)
-            results.artists = [self._items.artist(artist) for artist in artists]
-        if MediaType.ALBUM in media_types:
-            albums = await self._read(self._catalog.search_albums, search_query, limit)
-            results.albums = [self._items.album(album) for album in albums]
-        if MediaType.PLAYLIST in media_types:
-            playlists = await self._read(self._catalog.search_playlists, search_query, limit)
-            results.playlists = [self._items.playlist(playlist) for playlist in playlists]
-        return results
+        async def find[T](media_type: MediaType, method: Callable[[str, int], list[T]]) -> list[T]:
+            if media_type not in media_types:
+                return []
+            return await self._read(method, search_query, limit)
+
+        # YouTube Music searches one type per request: all at once, not one after the other
+        songs, artists, albums, playlists = await asyncio.gather(
+            find(MediaType.TRACK, self._catalog.search_songs),
+            find(MediaType.ARTIST, self._catalog.search_artists),
+            find(MediaType.ALBUM, self._catalog.search_albums),
+            find(MediaType.PLAYLIST, self._catalog.search_playlists),
+        )
+        return SearchResults(
+            tracks=self._items.songs(songs),
+            artists=[self._items.artist(artist) for artist in artists],
+            albums=[self._items.album(album) for album in albums],
+            playlists=[self._items.playlist(playlist) for playlist in playlists],
+        )
 
     @use_cache(7 * DAY)
     async def get_track(self, prov_track_id: str) -> Track:
+        if listed := self._items.listed_track(prov_track_id):
+            return listed
         return self._items.track(await self._read(self._catalog.song, prov_track_id))
 
     @use_cache(7 * DAY)
@@ -190,8 +195,7 @@ class YTMusicLocalProvider(MusicProvider):
 
     @use_cache(DAY)
     async def get_artist_toptracks(self, prov_artist_id: str) -> list[Track]:
-        artist = await self._read(self._catalog.artist, prov_artist_id)
-        return self._items.songs(artist.top_songs)
+        return self._items.songs(await self._read(self._catalog.top_songs, prov_artist_id))
 
     @use_cache(7 * DAY)
     async def get_album(self, prov_album_id: str) -> Album:
@@ -658,22 +662,22 @@ class YTMusicLocalProvider(MusicProvider):
         if item_id == "explore_charts":
             return UniqueList(await self._explore_or_nothing(self._charts))
         if self._discover_rows is None:
-            await self._refresh_discoveries(only_if_missing=True)
-        elif (
-            time.time() - self._discover_time > DISCOVER_MAX_AGE
-            and not self._discover_lock.locked()
-        ):
+            await self._refresh_discoveries()
+        elif self._discoveries_are_old():
             self._spawn(self._refresh_discoveries())
         return UniqueList((self._discover_rows or {}).get(item_id, []))
 
-    async def _refresh_discoveries(self, only_if_missing: bool = False) -> None:
+    def _discoveries_are_old(self) -> bool:
+        return time.time() - self._discover_time > DISCOVER_MAX_AGE
+
+    async def _refresh_discoveries(self) -> None:
         """Recompute the Discover rows from the songs heard lately.
 
-        only_if_missing: the page asks for both rows at once; the second call waits for the
-        first one's result instead of computing it again.
+        The page asks for both rows at once: the second call waits for the first one's
+        result instead of computing it again.
         """
         async with self._discover_lock:
-            if only_if_missing and self._discover_rows is not None:
+            if not self._discoveries_are_old():
                 return
             since = int(time.time()) - DISCOVER_PLAYS_DAYS * DAY
             plays = await self.mass.music.recently_played_tracks(
