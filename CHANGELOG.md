@@ -2,6 +2,29 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-24
+
+### Added
+
+- The first result of a search and the first song of an album just opened are downloaded ahead: they play
+  at once. Only the last one asked is kept, half a second later, for a search typed letter by letter.
+- Children's music has its own Discover row, "Comptines", and no longer influences the others. It is known
+  by a list of artists and words, in the settings.
+- Discover row "Nouveautés": the latest album and single of the 30 artists with the most songs in the
+  library, when they are recent. Refreshed daily.
+- When 3 songs in a row fail or come the slow way, a newer yt-dlp is installed and loaded, without a
+  restart of Music Assistant (every 6 hours at most).
+
+### Changed
+
+- The cache holds 20 GB by default instead of 5. A size already set is kept.
+- Opening an album, a playlist or an artist reads its page once, not twice.
+
+### Fixed
+
+- Albums played the music video of many songs (all of them on some albums), with the sound of the video:
+  they now play the album's own recordings.
+
 ## [1.4.0] - 2026-12-24
 
 Faster search and first play. Median of 5 songs in Music Assistant's official image: search 0.4 s

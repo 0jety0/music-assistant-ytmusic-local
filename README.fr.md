@@ -10,7 +10,7 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
 
 - **Catalogue** : recherche, artistes (meilleurs titres, albums et singles), albums et playlists de YouTube
   Music, sans compte.
-- **Titres officiels uniquement** dans la recherche, la radio et les meilleurs titres : les enregistrements
+- **Titres officiels uniquement** dans la recherche, la radio, les albums et les meilleurs titres : les enregistrements
   des labels, pas les clips ni les uploads.
 - **Radio** (« Don't stop the music ») : la radio YouTube Music du titre, titres officiels uniquement.
   Lancée depuis un clip, elle repart du titre officiel.
@@ -19,6 +19,10 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
   artiste doit être proposé par deux graines, une chanson n'apparaît qu'une fois, les titres écoutés
   récemment sont écartés. Recalculées toutes les 4 heures, leurs titres alors téléchargés à l'avance, un par
   un : une découverte démarre tout de suite.
+- **Comptines à part** : elles ont leur propre ligne, « Comptines », et n'influencent pas les autres. Elles
+  sont reconnues grâce à une liste d'artistes et de mots, modifiable dans les réglages.
+- **Nouveautés** : le dernier album et le dernier single des 30 artistes qui ont le plus de titres dans la
+  bibliothèque, s'ils sont de cette année (ou de l'an dernier jusqu'en mars). Mises à jour chaque jour.
 - **Explorer** : la page Explorer de YouTube Music, dans deux autres lignes de Découvrir, « Humeurs et
   moments » (humeurs, chacune une liste de playlists) et « Classements France » (playlists des clips les
   plus vus et artistes du moment), et dans Parcourir, où « Humeurs et genres » ajoute les genres. En
@@ -26,7 +30,8 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
 - **Lecture depuis un cache local** : une seule extraction yt-dlp par titre, environ 1,8 s (AAC ~130 kb/s
   du client visionOS de YouTube, servi tout de suite ; sinon les clients par défaut de yt-dlp, Opus, environ
   8 s car YouTube les fait attendre la pub de début), les 3 titres suivants de la file téléchargés à
-  l'avance. Au-delà de la taille du cache (5 Go par défaut), les titres écoutés il y a le plus longtemps en
+  l'avance, comme le premier résultat d'une recherche et le premier titre d'un album ouvert. Au-delà de la
+  taille du cache (20 Go par défaut), les titres écoutés il y a le plus longtemps en
   sortent. Une recherche, une écoute ou un téléchargement à l'avance ne remplit que le cache, jamais le
   dossier de musique.
 - **♥ sur un titre** : le premier ♥ (ou « Ajouter à la bibliothèque ») le copie dans le dossier de musique
@@ -48,6 +53,8 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
 - **Dossier de musique relu toutes les heures** (Music Assistant le fait toutes les 12 heures) : les
   titres tagués par beets la nuit ou remis à la main arrivent dans la bibliothèque, et dans les playlists
   intelligentes, dans l'heure.
+- **Se répare tout seul** : quand 3 titres de suite échouent ou passent par la voie lente, un yt-dlp plus
+  récent est installé et chargé, sans redémarrage (toutes les 6 heures au plus).
 - Les vidéos de plus de 12 minutes et les directs ne sont pas lus.
 
 ## Installer
@@ -57,7 +64,7 @@ Music Assistant n'a pas de dossier pour les providers personnels : il charge les
 lecture seule :
 
 ```bash
-git clone --branch v1.4.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.5.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml
@@ -94,7 +101,8 @@ Puis dans Music Assistant : Paramètres → Providers → Ajouter → **YouTube 
 |---|---|---|
 | Library folder | `YTMUSIC_LOCAL_LIBRARY_DIR` | Où un titre marqué d'un ♥ est copié ; vide et sans variable : pas de copie |
 | Cache folder | `/media/music-assistant-youtube-cache` | Titres téléchargés, lus depuis là |
-| Cache size (MB) | 5120 | 0 : pas de limite |
+| Children's music | quelques artistes, « comptine », « berceuse » | Artistes, ou mots d'un nom d'artiste ou d'un titre |
+| Cache size (MB) | 20480 | 0 : pas de limite |
 | Clear the cache | | Supprime tous les titres téléchargés |
 
 ## Développer
