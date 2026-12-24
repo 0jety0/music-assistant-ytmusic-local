@@ -7,6 +7,9 @@ title once normalized) are left out. The rest is split in two rows: songs of art
 already in the library, and songs of new artists. A new artist's song needs at least
 two seeds (one seed alone brings dubs in other languages, covers…), and a song shows
 once on the page, in its best ranked version.
+
+Children's music (KidsMusic) has its own seeds and its own row: played every day in a home
+with a baby, it would otherwise fill the rows of the grown-ups.
 """
 
 from __future__ import annotations
@@ -14,11 +17,13 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 
 from .catalog import Song
 
 SEED_COUNT = 10
+KIDS_SEED_COUNT = 5
 ROW_SIZE = 20
 MAX_PER_ARTIST = 2  # per row, so a single artist does not fill it
 MIN_SEEDS_NEW_ARTIST = 2
@@ -40,10 +45,13 @@ class Library:
 
 def normalize(text: str) -> str:
     """Lowercase, no accents, no (...) / [...] / featuring, words split by single spaces."""
-    text = unicodedata.normalize("NFKD", text.lower())
-    text = "".join(char for char in text if not unicodedata.combining(char))
-    text = _FEATURING_RE.sub("", _BRACKETS_RE.sub(" ", text))
+    text = _FEATURING_RE.sub("", _BRACKETS_RE.sub(" ", _unaccented(text)))
     return _NON_WORD_RE.sub(" ", text).strip()
+
+
+def _unaccented(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text.lower())
+    return "".join(char for char in text if not unicodedata.combining(char))
 
 
 def song_key(artist: str, title: str) -> str:
@@ -68,6 +76,29 @@ def same_song(
         song_key(artist, title) == song_key(other_artist, other_title)
         and abs(duration - other_duration) <= SAME_SONG_MAX_GAP
     )
+
+
+class KidsMusic:
+    """Children's music, known by artist names or words found in the artist or the title."""
+
+    def __init__(self, names: Iterable[str]) -> None:
+        self._names = [words for name in names if (words := self._words(name)).strip()]
+
+    def has(self, artist: str, title: str) -> bool:
+        texts = (self._words(artist), self._words(title))
+        return any(name in text for name in self._names for text in texts)
+
+    def split(
+        self, plays: list[tuple[str, str]]
+    ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Return the (artist, title) plays that are not children's music, then those that are."""
+        kids = [play for play in plays if self.has(*play)]
+        return [play for play in plays if play not in kids], kids
+
+    @staticmethod
+    def _words(text: str) -> str:
+        """Whole words between spaces; the (...) are kept: "Meunier, tu dors (Comptine)"."""
+        return f" {_NON_WORD_RE.sub(' ', _unaccented(text)).strip()} "
 
 
 def with_heard(library: Library, plays: list[tuple[str, str]]) -> Library:
@@ -135,3 +166,12 @@ def rank(radios: list[list[Song]], library: Library) -> tuple[list[Song], list[S
             per_artist[artist] += 1
             titles.add(title)
     return known, new
+
+
+def rank_kids(radios: list[list[Song]], library: Library) -> list[Song]:
+    """Return the children's songs not in the library, best first.
+
+    Every artist counts as known: one seed is enough, few children's songs are heard.
+    """
+    artists = {normalize(song.artist) for radio in radios for song in radio}
+    return rank(radios, replace(library, artists=artists))[0]

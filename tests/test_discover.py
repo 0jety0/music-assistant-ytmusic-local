@@ -5,10 +5,12 @@ from __future__ import annotations
 from ytmusic_local.catalog import ArtistRef, Song
 from ytmusic_local.discover import (
     MAX_PER_ARTIST,
+    KidsMusic,
     Library,
     normalize,
     pick_seeds,
     rank,
+    rank_kids,
     same_song,
     song_key,
     with_heard,
@@ -42,6 +44,29 @@ def test_pick_seeds_keeps_the_newest_track_of_each_artist() -> None:
 
     assert pick_seeds(plays, count=5) == [("Tryo", "Serre-moi"), ("Nino Ferrer", "Le Sud")]
     assert pick_seeds(plays, count=1) == [("Tryo", "Serre-moi")]
+
+
+KIDS = KidsMusic(["Andreea's Music Box", "comptines", " "])
+
+
+def test_kids_music_is_known_by_the_words_of_its_artist_or_title() -> None:
+    assert KIDS.has("andreea’s music box", "Meunier, tu dors")
+    assert KIDS.has("Les Amis", "Les plus belles comptines de Noël")
+    assert not KIDS.has("Julien Doré", "Coco Câline")
+    assert not KidsMusic([]).has("Andreea's Music Box", "Comptines")
+
+
+def test_kids_music_is_split_from_the_plays() -> None:
+    adult, kids = ("Julien Doré", "Le lac"), ("Andreea's Music Box", "Lundi matin")
+
+    assert KIDS.split([kids, adult]) == ([adult], [kids])
+
+
+def test_rank_kids_keeps_a_song_of_a_new_artist_from_a_single_seed() -> None:
+    known, unknown = song("a", "Titounis", "Une souris verte"), song("b", "X", "Pomme de reinette")
+    library = Library(video_ids={"a"}, song_keys=set(), artists=set())
+
+    assert rank_kids([[known, unknown]], library) == [unknown]
 
 
 def test_rank_puts_songs_suggested_by_more_seeds_first() -> None:

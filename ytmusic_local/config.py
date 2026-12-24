@@ -11,7 +11,21 @@ LIBRARY_DIR_ENV = "YTMUSIC_LOCAL_LIBRARY_DIR"
 CACHE_DIR = "cache_dir"
 DEFAULT_CACHE_DIR = "/media/music-assistant-youtube-cache"
 CACHE_MAX_MB = "cache_max_mb"
-DEFAULT_CACHE_MAX_MB = 5 * 1024
+DEFAULT_CACHE_MAX_MB = 20 * 1024
+KIDS_MUSIC = "kids_music"
+DEFAULT_KIDS_MUSIC = [
+    "comptine",
+    "comptines",
+    "berceuse",
+    "berceuses",
+    "Titounis",
+    "Andreea's Music Box",
+    "Francine Chantereau",
+    "Marie Galey",
+    "Les Amis de Boubi",
+    "Baby Petons",
+    "LumiCoco",
+]
 CLEAR_CACHE = "clear_cache"
 
 
@@ -27,6 +41,18 @@ def entries() -> tuple[ConfigEntry, ...]:
             ),
             required=False,
             default_value="",
+        ),
+        ConfigEntry(
+            key=KIDS_MUSIC,
+            type=ConfigEntryType.STRING,
+            label="Children's music",
+            description=(
+                "Artists, or words of an artist name or a title. In Discover, these songs get "
+                "their own row and no longer influence the others."
+            ),
+            required=False,
+            multi_value=True,
+            default_value=list(DEFAULT_KIDS_MUSIC),
         ),
         ConfigEntry(
             key=CACHE_DIR,

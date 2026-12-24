@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import threading
@@ -12,6 +13,7 @@ from typing import Any
 import pytest
 from fakes import FakeYouTube
 
+from ytmusic_local import audio
 from ytmusic_local.audio import AudioCache, AudioSource, AudioUnavailable, CachedAudio
 
 VIDEO = "8sPJf8HTi18"
@@ -117,6 +119,45 @@ def test_a_song_plays_before_the_old_ones_are_removed(
     asyncio.run(play())
 
     assert order == ["play", f"evict, keep {VIDEO}"]
+
+
+def test_prefetch_soon_only_downloads_the_last_song_asked(
+    source: AudioSource, youtube: FakeYouTube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A search typed letter by letter asks for a first result at each step.
+    monkeypatch.setattr(audio, "PREFETCH_DELAY", 0.05)
+
+    async def type_a_search() -> None:
+        source.prefetch_soon(OTHER)
+        source.prefetch_soon(VIDEO)
+        while not source.cache.get(VIDEO):
+            await asyncio.sleep(0.01)
+
+    asyncio.run(type_a_search())
+
+    assert youtube.extractions == 1
+    assert source.cache.get(OTHER) is None
+
+
+def test_songs_missing_the_fast_way_several_times_in_a_row_are_reported(
+    tmp_path: Path, youtube: FakeYouTube
+) -> None:
+    reports: list[str] = []
+    source = AudioSource(
+        AudioCache(tmp_path / "cache", None), youtube, on_trouble=lambda: reports.append("trouble")
+    )
+
+    async def play(*video_ids: str) -> None:
+        for video_id in video_ids:
+            with contextlib.suppress(AudioUnavailable):
+                await source.get(video_id)
+
+    asyncio.run(play("xxxxxxxxxx1", "xxxxxxxxxx2", VIDEO, "xxxxxxxxxx1", "xxxxxxxxxx2"))
+    assert reports == []  # VIDEO went well meanwhile
+
+    youtube.failures = 1  # OTHER: the usual way, slower, still plays
+    asyncio.run(play(OTHER))
+    assert reports == ["trouble"]
 
 
 def test_download_in_turn_fetches_one_song_at_a_time_and_skips_unavailable_ones(

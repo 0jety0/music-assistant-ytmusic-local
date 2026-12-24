@@ -26,6 +26,8 @@ _LOGGER = logging.getLogger(__name__)
 MAX_SONG_SECONDS = 12 * 60  # longer videos are compilations or live sets, not songs
 _VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
 _SIDECAR = "metadata.json"
+PREFETCH_DELAY = 0.5  # seconds before prefetch_soon downloads, for a next call to replace it
+TROUBLE_AFTER = 3  # songs in a row that missed the fast way (see _WAYS)
 
 
 class AudioUnavailable(Exception):
@@ -185,8 +187,8 @@ _WAYS: tuple[tuple[str, dict[str, Any]], ...] = (
 
 def download(
     new_ydl: YoutubeDLFactory, video_id: str, work_dir: Path
-) -> tuple[Path, dict[str, Any]]:
-    """Download a song's audio into work_dir; return the file and yt-dlp's info.
+) -> tuple[Path, dict[str, Any], str]:
+    """Download a song's audio into work_dir; return the file, yt-dlp's info and the way used.
 
     One extraction per way (see _WAYS): its info is checked (live, length), then downloaded.
     """
@@ -204,7 +206,7 @@ def download(
                 url = f"https://www.youtube.com/watch?v={video_id}"
                 info = _playable(video_id, ydl.extract_info(url, download=False))
                 result = ydl.process_ie_result(info, download=True)
-            return Path(result["requested_downloads"][0]["filepath"]), result
+            return Path(result["requested_downloads"][0]["filepath"]), result, name
         except AudioUnavailable:
             raise
         except Exception as err:  # noqa: BLE001 - yt-dlp raises many types; next way, then reported
@@ -225,11 +227,24 @@ def _playable(video_id: str, info: dict[str, Any] | None) -> dict[str, Any]:
 
 
 class AudioSource:
-    """Local file of a song: from the cache, else downloaded once into it."""
+    """Local file of a song: from the cache, else downloaded once into it.
 
-    def __init__(self, cache: AudioCache, new_ydl: YoutubeDLFactory) -> None:
+    on_trouble is called when several songs in a row missed the fast way: YouTube probably
+    changed something, and a newer yt-dlp may handle it (assign it to new_ydl).
+    """
+
+    def __init__(
+        self,
+        cache: AudioCache,
+        new_ydl: YoutubeDLFactory,
+        on_trouble: Callable[[], None] = lambda: None,
+    ) -> None:
         self.cache = cache
-        self._new_ydl = new_ydl
+        self.new_ydl = new_ydl
+        self._on_trouble = on_trouble
+        self._missed_fast_way = 0  # songs in a row
+        self._soon: asyncio.Task[Any] | None = None  # the last prefetch_soon
+        self._eviction: asyncio.Task[Any] | None = None
         self._downloads: dict[str, asyncio.Task[CachedAudio]] = {}
         self._background: set[asyncio.Task[Any]] = set()  # asyncio keeps weak references
 
@@ -248,6 +263,19 @@ class AudioSource:
         """Download these songs in the background; a failure is only logged."""
         for video_id in video_ids:
             self._run_in_background(self.get(video_id))
+
+    def prefetch_soon(self, video_id: str) -> None:
+        """Download the song the user will probably play; only the last one asked is kept.
+
+        A search typed letter by letter asks for another first result at each step.
+        """
+        if self._soon:
+            self._soon.cancel()
+        self._soon = self._run_in_background(self._download_after_delay(video_id))
+
+    async def _download_after_delay(self, video_id: str) -> None:
+        await asyncio.sleep(PREFETCH_DELAY)
+        await self.download_in_turn([video_id])
 
     async def download_in_turn(self, video_ids: list[str]) -> None:
         """Download these songs one at a time, so as not to hammer YouTube; failures are skipped."""
@@ -269,19 +297,33 @@ class AudioSource:
         await asyncio.to_thread(self.cache.downloads.mkdir, parents=True, exist_ok=True)
         work = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=self.cache.downloads))
         try:
-            path, info = await asyncio.to_thread(download, self._new_ydl, video_id, work)
+            path, info, way = await asyncio.to_thread(download, self.new_ydl, video_id, work)
+            self._watch_fast_way(way == _WAYS[0][0])
             audio = await asyncio.to_thread(self.cache.add, video_id, path, info)
             # Not awaited: it reads the size of every cached song, and this one is ready to play.
-            self._run_in_background(asyncio.to_thread(self.cache.evict, video_id))
+            if self._eviction is None or self._eviction.done():
+                self._eviction = self._run_in_background(
+                    asyncio.to_thread(self.cache.evict, video_id)
+                )
             return audio
+        except AudioUnavailable:
+            self._watch_fast_way(False)
+            raise
         finally:
             await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
 
-    def _run_in_background(self, coroutine: Coroutine[Any, Any, Any]) -> None:
+    def _watch_fast_way(self, used: bool) -> None:
+        self._missed_fast_way = 0 if used else self._missed_fast_way + 1
+        if self._missed_fast_way == TROUBLE_AFTER:
+            self._missed_fast_way = 0
+            self._on_trouble()
+
+    def _run_in_background(self, coroutine: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
         task = asyncio.create_task(coroutine)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
         task.add_done_callback(_log_background_error)
+        return task
 
 
 def _log_background_error(task: asyncio.Task[Any]) -> None:

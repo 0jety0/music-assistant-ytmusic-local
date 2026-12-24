@@ -5,7 +5,8 @@ Reads YouTube Music through catalog.Catalog and plays songs from audio.AudioSour
   folder (library_export); everything else stays in the cache;
 - ♥ on a YouTube Music playlist: imported once into the library (playlist_import);
 - "Remove from library" on a local file: moved to the trash (library_trash);
-- Discover rows from the songs heard lately (discover);
+- Discover rows from the songs heard lately (discover), and the new releases of the artists
+  of the library;
 - YouTube Music's Explore page (moods, genres, charts) in Browse and in two Discover rows;
 - library images pointing to moved files removed every hour (library_images);
 - the music folder re-read every hour (Music Assistant does it every 12 hours).
@@ -15,9 +16,13 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import importlib.metadata
 import os
+import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Coroutine, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -51,15 +56,27 @@ from music_assistant_models.media_items import (
 )
 from music_assistant_models.streamdetails import StreamDetails
 
-from . import config
+from . import catalog, config
 from .audio import AudioCache, AudioSource, AudioUnavailable
 from .catalog import LOCATION, Catalog, Explore, NotFound, Song
-from .discover import Library, normalize, pick_seeds, rank, same_song, song_key, with_heard
+from .discover import (
+    KIDS_SEED_COUNT,
+    KidsMusic,
+    Library,
+    normalize,
+    pick_seeds,
+    rank,
+    rank_kids,
+    same_song,
+    song_key,
+    with_heard,
+)
 from .items import EXPLORE, Items, explore_target
 from .library_export import LibraryFolder
 from .library_images import without_missing_images
 from .library_trash import move_to_trash, purge_trash, remove_from_playlists
 from .playlist_import import Job, PlaylistImporter
+from .shared import SharedReads
 
 LOCAL_FILES = "filesystem_local"
 # Playlists the user makes: in Music Assistant ("builtin", also holds its generated ones, not
@@ -68,6 +85,8 @@ USER_PLAYLIST_PROVIDERS = ("builtin", LOCAL_FILES)
 DAY = 24 * 3600
 PLAYLIST_SIZE = 500
 PREFETCH_AHEAD = 3  # songs of the queue downloaded ahead
+SHARED_READ_SECONDS = 60  # an item's details, then its songs: one request (see shared.py)
+YT_DLP_UPGRADE_GAP = 6 * 3600  # seconds between two upgrades, when downloads keep failing
 # Discover rows: recomputed in the background when older than DISCOVER_MAX_AGE, from the
 # songs heard in the last DISCOVER_PLAYS_DAYS days.
 DISCOVER_MAX_AGE = 4 * 3600
@@ -84,7 +103,18 @@ DISCOVER_ROWS = {
         "Proches de ce que tu écoutes",
         "mdi-account-music-outline",
     ),
+    "discover_kids": (
+        "Comptines",
+        "Proches de celles que tu écoutes",
+        "mdi-baby-face-outline",
+    ),
 }
+# New releases of the artists with the most songs in the library, read once a day.
+RELEASES_ROW = {
+    "new_releases": ("Nouveautés", "Albums et singles de tes artistes", "mdi-new-box"),
+}
+RELEASES_ARTISTS = 30
+RELEASES_DELAY = 180  # seconds after start, so the row is ready when the page opens
 # YouTube Music's Explore page: two Discover rows (Browse lists them too) and, in Browse, its
 # moods and genres (paths: items.EXPLORE). Asked in French: titles only, the catalog asks for
 # no language (see catalog.LOCATION).
@@ -130,8 +160,12 @@ class YTMusicLocalProvider(MusicProvider):
         self._items = Items(self.domain, self.instance_id)
         cache = AudioCache(self._cache_dir(), self._cache_max_bytes())
         await asyncio.to_thread(cache.root.mkdir, parents=True, exist_ok=True)
-        self._audio = AudioSource(cache, yt_dlp.YoutubeDL)
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._audio = AudioSource(
+            cache, yt_dlp.YoutubeDL, on_trouble=lambda: self._spawn(self._repair_downloads())
+        )
+        self._shared = SharedReads(SHARED_READ_SECONDS)
+        self._kids = KidsMusic(self._kids_music())
         self._exported: set[str] = set()  # video IDs copied (or being copied) this session
         self._copy_lock = asyncio.Lock()
         self._discover_rows: dict[str, list[Track]] | None = None
@@ -142,6 +176,9 @@ class YTMusicLocalProvider(MusicProvider):
         self._library_dir = self._configured_library_dir()
         if self._library_dir:
             await self._start_library_features(self._library_dir)
+        self._spawn(
+            self._run_regularly("New releases", self._read_new_releases, RELEASES_DELAY, DAY)
+        )
 
     async def unload(self, is_removed: bool = False) -> None:
         if self._importer:
@@ -171,8 +208,13 @@ class YTMusicLocalProvider(MusicProvider):
             find(MediaType.ALBUM, self._catalog.search_albums),
             find(MediaType.PLAYLIST, self._catalog.search_playlists),
         )
+        tracks = self._items.songs(songs)
+        # Several types: a search of the user, who often plays the first result. Music
+        # Assistant searches one type to match a song or an album with its library.
+        if tracks and len(media_types) > 1:
+            self._audio.prefetch_soon(tracks[0].item_id)
         return SearchResults(
-            tracks=self._items.songs(songs),
+            tracks=tracks,
             artists=[self._items.artist(artist) for artist in artists],
             albums=[self._items.album(album) for album in albums],
             playlists=[self._items.playlist(playlist) for playlist in playlists],
@@ -186,11 +228,11 @@ class YTMusicLocalProvider(MusicProvider):
 
     @use_cache(7 * DAY)
     async def get_artist(self, prov_artist_id: str) -> Artist:
-        return self._items.artist(await self._read(self._catalog.artist, prov_artist_id))
+        return self._items.artist(await self._artist(prov_artist_id))
 
     @use_cache(DAY)
     async def get_artist_albums(self, prov_artist_id: str) -> list[Album]:
-        artist = await self._read(self._catalog.artist, prov_artist_id)
+        artist = await self._artist(prov_artist_id)
         return [self._items.album(album) for album in artist.albums]
 
     @use_cache(DAY)
@@ -199,31 +241,51 @@ class YTMusicLocalProvider(MusicProvider):
 
     @use_cache(7 * DAY)
     async def get_album(self, prov_album_id: str) -> Album:
-        album = await self._read(self._catalog.album, prov_album_id)
+        album = await self._album(prov_album_id)
         return self._items.album(album.ref, album.description)
 
     @use_cache(DAY)
     async def get_album_tracks(self, prov_album_id: str) -> list[Track]:
-        album = await self._read(self._catalog.album, prov_album_id)
+        album = await self._album(prov_album_id)
         tracks = [self._items.track(song) for song in album.tracks]
         for number, track in enumerate(tracks, start=1):
             track.track_number = number
+        if tracks:  # an album just opened: often played from its first song
+            self._audio.prefetch_soon(tracks[0].item_id)
         return tracks
 
     @use_cache(DAY)
     async def get_playlist(self, prov_playlist_id: str) -> Playlist:
-        return self._items.playlist(await self._read(self._catalog.playlist, prov_playlist_id, 1))
+        return self._items.playlist(await self._playlist(prov_playlist_id))
 
     @use_cache(DAY)
     async def get_playlist_tracks(self, prov_playlist_id: str, page: int = 0) -> list[Track]:
         if page > 0:  # the first page holds the whole playlist
             return []
-        playlist = await self._read(self._catalog.playlist, prov_playlist_id, PLAYLIST_SIZE)
+        playlist = await self._playlist(prov_playlist_id)
         return [self._items.track(song) for song in playlist.tracks]
 
     async def get_similar_tracks(self, prov_track_id: str, limit: int = 25) -> list[Track]:
         """The official songs of the YouTube Music radio of this song ("Don't stop the music")."""
         return self._items.songs(await self._read(self._catalog.radio, prov_track_id, limit))
+
+    # Music Assistant asks for the details of an item, then for its songs or albums: the
+    # same page of YouTube Music, read once.
+    async def _artist(self, channel_id: str) -> catalog.Artist:
+        return await self._shared.get(
+            f"artist {channel_id}", lambda: self._read(self._catalog.artist, channel_id)
+        )
+
+    async def _album(self, browse_id: str) -> catalog.Album:
+        return await self._shared.get(
+            f"album {browse_id}", lambda: self._read(self._catalog.album, browse_id)
+        )
+
+    async def _playlist(self, playlist_id: str) -> catalog.Playlist:
+        return await self._shared.get(
+            f"playlist {playlist_id}",
+            lambda: self._read(self._catalog.playlist, playlist_id, PLAYLIST_SIZE),
+        )
 
     async def _read[**P, T](self, method: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
         """Run a blocking catalog method; an unknown item is a MediaNotFoundError."""
@@ -287,6 +349,27 @@ class YTMusicLocalProvider(MusicProvider):
 
     async def _load_yt_dlp(self) -> Any:
         """Import yt-dlp, upgraded first: YouTube changes often break the older versions."""
+        await self._upgrade_yt_dlp()
+        return await self._import_yt_dlp()
+
+    async def _repair_downloads(self) -> None:
+        """Several songs failed or came the slow way: load a newer yt-dlp, if there is one."""
+        if time.time() - self._yt_dlp_upgrade_time < YT_DLP_UPGRADE_GAP:
+            return
+        version = importlib.metadata.version("yt-dlp")
+        await self._upgrade_yt_dlp()
+        if importlib.metadata.version("yt-dlp") == version:
+            self.logger.warning("Downloads fail or are slow, and yt-dlp %s is the latest", version)
+            return
+        # Python keeps the loaded version: forget it, so that the import reads the new one.
+        for module in list(sys.modules):
+            if module.split(".", 1)[0].startswith("yt_dlp"):
+                del sys.modules[module]
+        importlib.invalidate_caches()
+        self._audio.new_ydl = (await self._import_yt_dlp()).YoutubeDL
+
+    async def _upgrade_yt_dlp(self) -> None:
+        self._yt_dlp_upgrade_time = time.time()
         try:
             # --upgrade-package: only yt-dlp moves, not the libraries Music Assistant pins
             code, output = await check_output(
@@ -302,6 +385,8 @@ class YTMusicLocalProvider(MusicProvider):
                 self.logger.warning("yt-dlp not upgraded: %s", output.decode()[-300:])
         except OSError as err:
             self.logger.warning("yt-dlp not upgraded: %s", err)
+
+    async def _import_yt_dlp(self) -> Any:
         try:
             yt_dlp = await asyncio.to_thread(importlib.import_module, "yt_dlp")
         except ImportError as err:  # not in the image: Music Assistant retries the setup
@@ -650,7 +735,9 @@ class YTMusicLocalProvider(MusicProvider):
             RecommendationFolder(
                 item_id=item_id, name=name, subtitle=subtitle, icon=icon, provider=self.instance_id
             )
-            for item_id, (name, subtitle, icon) in (DISCOVER_ROWS | EXPLORE_ROWS).items()
+            for item_id, (name, subtitle, icon) in (
+                DISCOVER_ROWS | RELEASES_ROW | EXPLORE_ROWS
+            ).items()
         ]
 
     async def get_recommendation_items(
@@ -661,6 +748,8 @@ class YTMusicLocalProvider(MusicProvider):
             return UniqueList(await self._explore_or_nothing(self._mood_folders, 0))
         if item_id == "explore_charts":
             return UniqueList(await self._explore_or_nothing(self._charts))
+        if item_id == "new_releases":
+            return UniqueList(await self._new_releases())
         if self._discover_rows is None:
             await self._refresh_discoveries()
         elif self._discoveries_are_old():
@@ -684,24 +773,51 @@ class YTMusicLocalProvider(MusicProvider):
                 limit=200, played_after_timestamp=since
             )
             heard = [(p.artists[0].name if p.artists else "", p.track.name) for p in plays]
-            seeds = pick_seeds(heard)
+            heard_adults, heard_kids = self._kids.split(heard)
+            seeds = pick_seeds(heard_adults)
+            kids_seeds = pick_seeds(heard_kids, KIDS_SEED_COUNT)
             library = with_heard(await self._library_snapshot(), heard)
             radios = await asyncio.to_thread(self._seed_radios, seeds)
-            known, new = rank(radios, library)
+            known, new = rank([self._without_kids_music(radio) for radio in radios], library)
+            kids = rank_kids(await asyncio.to_thread(self._seed_radios, kids_seeds), library)
             self._discover_rows = {
                 "discover_known": self._items.songs(known),
                 "discover_new": self._items.songs(new),
+                "discover_kids": self._items.songs(kids),
             }
             self._discover_time = time.time()
             # Downloaded ahead, so a discovery starts at once instead of after its extraction.
             songs = [track.item_id for row in self._discover_rows.values() for track in row]
             self._spawn(self._audio.download_in_turn(songs))
             self.logger.info(
-                "Discoveries from %d seeds: %d songs of known artists, %d of new artists",
-                len(seeds),
+                "Discoveries from %d seeds: %d songs of known artists, %d of new artists, "
+                "%d children's songs",
+                len(seeds) + len(kids_seeds),
                 len(known),
                 len(new),
+                len(kids),
             )
+
+    def _without_kids_music(self, songs: list[Song]) -> list[Song]:
+        return [song for song in songs if not self._kids.has(song.artist, song.title)]
+
+    async def _read_new_releases(self) -> None:
+        await self._new_releases()
+
+    # An old list is served at once, and read again in the background.
+    @use_cache(DAY, allow_expired_cache=True)
+    async def _new_releases(self) -> list[Album]:
+        """The latest album and single of the artists of the library, if they are recent."""
+        songs: Counter[str] = Counter()
+        async for track in self.mass.music.tracks.iter_library_items():
+            if track.artists and not self._kids.has(track.artists[0].name, track.name):
+                songs[track.artists[0].name] += 1
+        artists = [name for name, _ in songs.most_common(RELEASES_ARTISTS)]
+        today = date.today()
+        since = today.year if today.month > 3 else today.year - 1  # else empty every January
+        releases = await self._read(self._catalog.new_releases, artists, since)
+        self.logger.info("%d new releases of %d artists", len(releases), len(artists))
+        return [self._items.album(release) for release in releases]
 
     def _seed_radios(self, seeds: list[tuple[str, str]]) -> list[list[Song]]:
         """The official radio of each seed (blocking: run in a thread)."""
@@ -743,6 +859,10 @@ class YTMusicLocalProvider(MusicProvider):
     def _configured_library_dir(self) -> Path | None:
         value = self.config.get_value(config.LIBRARY_DIR) or os.environ.get(config.LIBRARY_DIR_ENV)
         return Path(str(value)) if value else None
+
+    def _kids_music(self) -> list[str]:
+        value = self.config.get_value(config.KIDS_MUSIC)
+        return [str(name) for name in value] if isinstance(value, list) else []
 
     def _cache_dir(self) -> Path:
         return Path(str(self.config.get_value(config.CACHE_DIR) or config.DEFAULT_CACHE_DIR))

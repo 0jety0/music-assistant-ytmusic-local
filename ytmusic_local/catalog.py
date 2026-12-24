@@ -15,8 +15,8 @@ Blocking code: call it through asyncio.to_thread().
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, Protocol
 
@@ -24,6 +24,7 @@ OFFICIAL = "MUSIC_VIDEO_TYPE_ATV"
 # Country of the results. No language: "fr" empties the songs filter (ytmusicapi 1.12.3).
 LOCATION = "FR"
 TOP_SONGS = 25
+_SAME_LENGTH_MAX_GAP = 2  # seconds
 _CHANNEL_ID_RE = re.compile(r"UC[\w-]{22}")  # YouTube channel IDs: "UC" and 22 characters
 # Songs asked to a search at least: some results are not official, and a page comes anyway.
 _MIN_SEARCH = 10
@@ -197,19 +198,35 @@ class Catalog:
         if not _CHANNEL_ID_RE.fullmatch(channel_id):
             return Artist(None, channel_id)
         data = self._artist_page(channel_id)
-        releases = [
-            *((data.get("albums") or {}).get("results") or []),
-            *((data.get("singles") or {}).get("results") or []),
-        ]
         return Artist(
             channel_id=channel_id,
             name=data.get("name") or "",
             thumbnail=_thumbnail(data),
             description=data.get("description") or None,
-            albums=tuple(
-                _album_ref(item, item["browseId"]) for item in releases if item.get("browseId")
-            ),
+            albums=(*_releases(data, "albums"), *_releases(data, "singles")),
         )
+
+    def new_releases(self, artists: Sequence[str], since: int) -> list[AlbumRef]:
+        """Return the latest album and the latest single of these artists, from that year on.
+
+        YouTube Music gives the year only, newest first. One artist after the other (two
+        requests each); an artist not found, or found under another name, is skipped.
+        """
+        releases = []
+        for name in artists:
+            try:
+                found = self.search_artists(name, 1)
+                if not found or found[0].name.casefold() != name.casefold():
+                    continue
+                channel_id = found[0].channel_id
+                page = self._artist_page(channel_id) if channel_id else {}
+            except NotFound:
+                continue
+            for kind in ("albums", "singles"):
+                for latest in _releases(page, kind)[:1]:
+                    if (latest.year or 0) >= since:
+                        releases.append(replace(latest, artists=(ArtistRef(name, channel_id),)))
+        return releases
 
     def top_songs(self, channel_id: str) -> list[Song]:
         """Return the top official songs of an artist, none for a guest without a channel."""
@@ -236,8 +253,31 @@ class Catalog:
     def album(self, browse_id: str) -> Album:
         data = _call(self._client.get_album, browse_id)
         ref = _album_ref(data, browse_id)
-        tracks = (_song(item, album=ref) for item in data.get("tracks") or [])
+        items = self._official_recordings(data.get("tracks") or [], data.get("audioPlaylistId"))
+        tracks = (_song(item, album=ref) for item in items)
         return Album(ref, tuple(song for song in tracks if song), data.get("description") or None)
+
+    def _official_recordings(self, tracks: list[Json], playlist_id: str | None) -> list[Json]:
+        """Return the tracks of an album, their music videos replaced by the album's recordings.
+
+        The album page links the music video of many songs (all of some albums), with the
+        sound of the video. The album's audio playlist holds the recordings, in the same order.
+        """
+        if not playlist_id or all(track.get("videoType") == OFFICIAL for track in tracks):
+            return tracks
+        try:
+            playlist = _call(self._client.get_playlist, playlist_id, limit=len(tracks))
+        except NotFound:
+            return tracks
+        recordings = playlist.get("tracks") or []
+        if len(recordings) != len(tracks):  # not song for song: which is which is not sure
+            return tracks
+        return [
+            {**track, "videoId": recording["videoId"], "videoType": OFFICIAL}
+            if _is_recording_of(recording, track)
+            else track
+            for track, recording in zip(tracks, recordings, strict=True)
+        ]
 
     def playlist(self, playlist_id: str, limit: int) -> Playlist:
         data = _call(self._client.get_playlist, playlist_id, limit=limit)
@@ -358,6 +398,21 @@ def _song(item: Json, album: AlbumRef | None = None) -> Song | None:
         thumbnail=_thumbnail(item) or (album.thumbnail if album else None),
         official=item.get("videoType") == OFFICIAL,
     )
+
+
+def _is_recording_of(recording: Json, track: Json) -> bool:
+    gap = (recording.get("duration_seconds") or 0) - (track.get("duration_seconds") or 0)
+    return (
+        bool(recording.get("videoId"))
+        and recording.get("videoType") == OFFICIAL
+        and abs(gap) <= _SAME_LENGTH_MAX_GAP
+    )
+
+
+def _releases(artist_page: Json, kind: str) -> list[AlbumRef]:
+    """Return the "albums" or the "singles" of an artist page, newest first."""
+    items = (artist_page.get(kind) or {}).get("results") or []
+    return [_album_ref(item, item["browseId"]) for item in items if item.get("browseId")]
 
 
 def _album_ref(item: Json, browse_id: str) -> AlbumRef:

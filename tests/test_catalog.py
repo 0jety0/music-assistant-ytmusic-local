@@ -154,6 +154,67 @@ def test_an_artist_credited_without_a_channel_is_known_by_its_name_alone() -> No
     assert catalog.top_songs("Alban Ivanov") == []
 
 
+def test_album_has_the_official_recordings_in_place_of_the_music_videos() -> None:
+    # YouTube Music's album page links the videos of some songs, its audio playlist never does.
+    official = {**BASIQUE, "title": "Basique (audio)"}
+    other = {**BASIQUE, "videoId": "abcdefghijk"}
+    client = FakeYTMusic(
+        albums={"MPREb_album": {"audioPlaylistId": "OLAK5uy_album", "tracks": [CLIP, other]}},
+        playlists={"OLAK5uy_album": {"tracks": [official, other]}},
+    )
+
+    tracks = Catalog(client).album("MPREb_album").tracks
+
+    assert [(song.video_id, song.title, song.official) for song in tracks] == [
+        ("8sPJf8HTi18", "Basique", True),
+        ("abcdefghijk", "Basique", True),
+    ]
+
+
+@pytest.mark.parametrize(
+    "playlist",
+    [
+        pytest.param([BASIQUE, BASIQUE], id="another number of songs"),
+        pytest.param([{**BASIQUE, "duration_seconds": 300}], id="another length"),
+        pytest.param([CLIP], id="not official either"),
+        pytest.param(None, id="playlist not found"),
+    ],
+)
+def test_album_keeps_a_music_video_without_a_sure_official_recording(
+    playlist: list[Json] | None,
+) -> None:
+    client = FakeYTMusic(
+        albums={"MPREb_album": {"audioPlaylistId": "OLAK5uy_album", "tracks": [CLIP]}},
+        playlists={"OLAK5uy_album": {"tracks": playlist}} if playlist else {},
+    )
+
+    [song] = Catalog(client).album("MPREb_album").tracks
+
+    assert song.video_id == CLIP["videoId"]
+
+
+def test_new_releases_are_the_latest_album_and_single_of_each_artist() -> None:
+    def release(title: str, year: str) -> Json:
+        return {"title": title, "browseId": f"MPREb_{title}", "year": year}
+
+    page = {
+        "name": "Orelsan",
+        "albums": {"results": [release("new album", "2026"), release("older", "2026")]},
+        "singles": {"results": [release("old single", "2024")]},
+    }
+    client = FakeYTMusic(
+        searches={"artists": [{"artist": "OrelSan", "browseId": ORELSAN["id"]}]},
+        artists={ORELSAN["id"]: page},
+    )
+
+    releases = Catalog(client).new_releases(["Orelsan", "Someone else"], since=2026)
+
+    # "Someone else": the search answers with another artist, whose releases are not wanted
+    assert [(album.title, album.artists) for album in releases] == [
+        ("new album", (ArtistRef("Orelsan", ORELSAN["id"]),))
+    ]
+
+
 def test_album_tracks_carry_the_album_cover_and_reference() -> None:
     track = {**CLIP, "album": "La fuite en avant", "thumbnails": None, "duration": "4:29"}
     client = FakeYTMusic(
