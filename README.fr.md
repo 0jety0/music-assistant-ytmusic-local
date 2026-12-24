@@ -8,8 +8,12 @@ dossier des providers de l'image, comme un composant personnalisé Home Assistan
 
 ## Fonctions
 
-- **Catalogue** : recherche, artistes (meilleurs titres, albums et singles), albums et playlists de YouTube
+- **Catalogue** : recherche, artistes (tous leurs titres, albums et singles), albums et playlists de YouTube
   Music, sans compte.
+- **Pages complètes pour tes artistes et albums** : ils sont liés à YouTube Music en arrière-plan. Un album
+  dont tu n'as qu'un titre montre tous ses titres, un artiste tous les siens. Rien n'est téléchargé ni
+  ajouté à la bibliothèque. Un album n'est lié que s'il contient les titres que tu as ; sans
+  correspondance sûre, sa page reste telle quelle et il est recherché à nouveau un mois plus tard.
 - **Titres officiels uniquement** dans la recherche, la radio, les albums et les meilleurs titres : les enregistrements
   des labels, pas les clips ni les uploads.
 - **Radio** (« Don't stop the music ») : la radio YouTube Music du titre, titres officiels uniquement.
@@ -64,7 +68,7 @@ Music Assistant n'a pas de dossier pour les providers personnels : il charge les
 lecture seule :
 
 ```bash
-git clone --branch v1.5.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.6.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml

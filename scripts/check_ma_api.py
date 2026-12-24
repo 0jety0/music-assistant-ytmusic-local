@@ -21,6 +21,7 @@ from pathlib import Path
 import music_assistant.providers.ytmusic_local.provider
 from music_assistant.controllers.music.controller import MusicController
 from music_assistant.controllers.music.media.albums import AlbumsController
+from music_assistant.controllers.music.media.artists import ArtistsController
 from music_assistant.controllers.music.media.base import MediaControllerBase
 from music_assistant.controllers.music.media.playlists import PlaylistController
 from music_assistant.controllers.player_queues.controller import PlayerQueuesController
@@ -46,12 +47,18 @@ METHODS = {
     MusicAssistant: ["subscribe", "get_provider"],
     MusicController: [
         "get_library_item_by_prov_id",
+        "match_providers",
         "recently_played_tracks",
         "remove_item_from_library",
         "start_sync",
     ],
-    MediaControllerBase: ["iter_library_items"],
+    MediaControllerBase: [
+        "add_unclaimed_provider_mappings",
+        "get_library_item",
+        "iter_library_items",
+    ],
     AlbumsController: ["tracks"],
+    ArtistsController: ["tracks"],
     PlaylistController: ["tracks"],
     DatabaseConnection: ["update"],
     PlayerQueuesController: ["all", "get_next_item"],
@@ -62,6 +69,7 @@ METHODS = {
         "get_recommendations",
         "get_recommendation_items",
         "browse",
+        "get_artist_tracks",
         "get_similar_tracks",
         "library_add",
         "library_remove",
@@ -87,6 +95,7 @@ FEATURES = [
     "SEARCH",
     "ARTIST_ALBUMS",
     "ARTIST_TOPTRACKS",
+    "ARTIST_TRACKS",
     "SIMILAR_TRACKS",
     "RECOMMENDATIONS",
     "BROWSE",
@@ -125,6 +134,7 @@ def main() -> int:
     missing += [
         f"ProviderFeature.{name}" for name in FEATURES if not hasattr(ProviderFeature, name)
     ]
+    missing += [] if hasattr(MusicProvider, "supported_media_types") else ["supported_media_types"]
     missing += requirement_mismatches()
     if missing:
         print("The provider does not fit this Music Assistant:", *missing, sep="\n  ")

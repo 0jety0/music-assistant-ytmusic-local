@@ -2,6 +2,21 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-24
+
+### Added
+
+- The artists and albums of the library are linked to YouTube Music in the background, so their pages show
+  all their songs and not only the local files. Nothing is downloaded or added to the library. Music
+  Assistant's own matching comes first, then the songs held: the same album in a reissue or a "Deluxe"
+  edition is found when it holds all the local songs. On a sample of the home server's library, 23
+  artists of 26 and 40 albums of 50 are linked.
+
+### Changed
+
+- An artist shows all their official songs instead of 25, and all their albums and singles instead of the
+  10 newest of each.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

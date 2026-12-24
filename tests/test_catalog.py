@@ -74,61 +74,86 @@ def test_song_unknown_to_youtube_music_is_not_found() -> None:
         catalog.song("xxxxxxxxxxx")
 
 
-def test_artist_has_its_albums_and_singles_and_its_songs_playlist_as_top_songs() -> None:
-    client = FakeYTMusic(
-        artists={
-            "UCUvTgU3Ph690heH5EVhomCg": {
-                "name": "Orelsan",
-                "description": "Rappeur caennais.",
-                "thumbnails": THUMBS,
-                "songs": {"browseId": "VLOLAK5uy_songs", "results": []},
-                "albums": {
-                    "results": [
-                        {"title": "La fuite en avant", "browseId": "MPREb_album", "year": "2025"}
-                    ]
-                },
-                "singles": {
-                    "results": [
-                        {"title": "Ça fait mal", "browseId": "MPREb_single", "type": "Single"}
-                    ]
-                },
-            }
-        },
-        playlists={"OLAK5uy_songs": {"title": "Songs", "tracks": [CLIP, BASIQUE]}},
+def artist_page(**sections: Json) -> Json:
+    return {
+        "name": "Orelsan",
+        "description": "Rappeur caennais.",
+        "thumbnails": THUMBS,
+        "songs": {"browseId": "VLOLAK5uy_songs", "results": []},
+        **sections,
+    }
+
+
+def release(title: str, year: str = "2026", kind: str = "Album") -> Json:
+    return {"title": title, "browseId": f"MPREb_{title}", "year": year, "type": kind}
+
+
+def test_artist_is_read_with_a_single_request() -> None:
+    # Music Assistant reads the artists of a song before playing it. The fake has neither the
+    # songs playlist (4 MB) nor the full list of releases: reading them would fail.
+    page = artist_page(
+        albums={"results": [release("Civilisation")], "browseId": "x", "params": "y"}
     )
 
-    catalog = Catalog(client)
-
-    artist = catalog.artist("UCUvTgU3Ph690heH5EVhomCg")
+    artist = Catalog(FakeYTMusic(artists={ORELSAN["id"]: page})).artist(ORELSAN["id"])
 
     assert (artist.name, artist.description, artist.thumbnail) == (
         "Orelsan",
         "Rappeur caennais.",
         COVER,
     )
-    assert artist.albums == (
-        AlbumRef("MPREb_album", "La fuite en avant", year=2025),
-        AlbumRef("MPREb_single", "Ça fait mal", release=Release.SINGLE),
+
+
+def test_artist_songs_are_the_official_ones_of_its_songs_playlist() -> None:
+    client = FakeYTMusic(
+        artists={ORELSAN["id"]: artist_page()},
+        playlists={"OLAK5uy_songs": {"title": "Songs", "tracks": [CLIP] + [BASIQUE] * 100}},
     )
-    assert catalog.top_songs("UCUvTgU3Ph690heH5EVhomCg") == [BASIQUE_SONG]
+    catalog = Catalog(client)
+
+    assert catalog.artist_songs(catalog.artist(ORELSAN["id"])) == [BASIQUE_SONG] * 100
 
 
-def test_artist_does_not_read_the_songs_playlist() -> None:
-    # Music Assistant reads the artists of a song before playing it: that playlist is 4 MB.
-    page = {"name": "Orelsan", "songs": {"browseId": "VLOLAK5uy_songs", "results": []}}
-    client = FakeYTMusic(artists={"UCUvTgU3Ph690heH5EVhomCg": page})  # no such playlist: KeyError
+def test_artist_releases_are_all_its_albums_then_all_its_singles() -> None:
+    # The page lists 10 releases of each kind at most, and links the full list past that.
+    page = artist_page(
+        albums={"results": [release("new")], "browseId": "MPAD", "params": "all albums"},
+        singles={"results": [release("single", kind="Single")], "browseId": None},
+    )
+    client = FakeYTMusic(
+        artists={ORELSAN["id"]: page},
+        releases={"all albums": [release("new"), release("old", "2009")]},
+    )
+    catalog = Catalog(client)
 
-    assert Catalog(client).artist("UCUvTgU3Ph690heH5EVhomCg").name == "Orelsan"
+    releases = catalog.artist_releases(catalog.artist(ORELSAN["id"]))
+
+    artists = (ArtistRef("Orelsan", ORELSAN["id"]),)
+    assert releases == [
+        AlbumRef("MPREb_new", "new", artists, 2026),
+        AlbumRef("MPREb_old", "old", artists, 2009),
+        AlbumRef("MPREb_single", "single", artists, 2026, Release.SINGLE),
+    ]
+
+
+def test_artist_releases_are_those_of_the_page_when_the_full_list_fails() -> None:
+    page = artist_page(albums={"results": [release("new")], "browseId": "x", "params": "unknown"})
+    catalog = Catalog(FakeYTMusic(artists={ORELSAN["id"]: page}))
+
+    releases = catalog.artist_releases(catalog.artist(ORELSAN["id"]))
+
+    assert [album.title for album in releases] == ["new"]
 
 
 def test_a_plain_channel_without_an_artist_page_is_known_by_its_name() -> None:
     client = FakeYTMusic(users={"UC8I-UIlXPNS4luC4iV7dRdQ": {"name": "Titounis"}})
     catalog = Catalog(client)
 
-    assert catalog.artist("UC8I-UIlXPNS4luC4iV7dRdQ") == Artist(
-        "UC8I-UIlXPNS4luC4iV7dRdQ", "Titounis"
-    )
-    assert catalog.top_songs("UC8I-UIlXPNS4luC4iV7dRdQ") == []
+    artist = catalog.artist("UC8I-UIlXPNS4luC4iV7dRdQ")
+
+    assert (artist.channel_id, artist.name) == ("UC8I-UIlXPNS4luC4iV7dRdQ", "Titounis")
+    assert catalog.artist_songs(artist) == []
+    assert catalog.artist_releases(artist) == []
 
 
 def test_an_artist_not_read_because_of_the_network_is_not_taken_for_a_plain_channel(
@@ -151,7 +176,7 @@ def test_an_artist_credited_without_a_channel_is_known_by_its_name_alone() -> No
     catalog = Catalog(FakeYTMusic())
 
     assert catalog.artist("Alban Ivanov") == Artist(None, "Alban Ivanov")
-    assert catalog.top_songs("Alban Ivanov") == []
+    assert catalog.artist_songs(Artist(None, "Alban Ivanov")) == []
 
 
 def test_album_has_the_official_recordings_in_place_of_the_music_videos() -> None:
@@ -194,14 +219,10 @@ def test_album_keeps_a_music_video_without_a_sure_official_recording(
 
 
 def test_new_releases_are_the_latest_album_and_single_of_each_artist() -> None:
-    def release(title: str, year: str) -> Json:
-        return {"title": title, "browseId": f"MPREb_{title}", "year": year}
-
-    page = {
-        "name": "Orelsan",
-        "albums": {"results": [release("new album", "2026"), release("older", "2026")]},
-        "singles": {"results": [release("old single", "2024")]},
-    }
+    page = artist_page(
+        albums={"results": [release("new album"), release("older")]},
+        singles={"results": [release("old single", "2024")]},
+    )
     client = FakeYTMusic(
         searches={"artists": [{"artist": "OrelSan", "browseId": ORELSAN["id"]}]},
         artists={ORELSAN["id"]: page},

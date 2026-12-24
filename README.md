@@ -8,8 +8,12 @@ providers folder, the way a Home Assistant custom component goes into `custom_co
 
 ## Features
 
-- **Catalog**: search, artists (top songs, albums and singles), albums and playlists from YouTube Music,
-  without an account.
+- **Catalog**: search, artists (all their songs, albums and singles), albums and playlists from YouTube
+  Music, without an account.
+- **Whole pages for your own artists and albums**: they are linked to YouTube Music in the background, so an
+  album you hold one song of shows all its songs, and an artist all of theirs. Nothing is downloaded or
+  added to the library. An album is only linked when it holds the songs you have; without a sure match, its
+  page stays as it is and it is searched again a month later.
 - **Official songs only** in search, radio, top songs and albums: the labels' recordings, not clips or
   uploads.
 - **Radio** ("Don't stop the music"): YouTube Music's radio of the song, official songs only. Started from a
@@ -57,7 +61,7 @@ Music Assistant has no folder for custom providers: it loads the folders of its 
 read-only:
 
 ```bash
-git clone --branch v1.5.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
+git clone --branch v1.6.0 https://github.com/0jety0/music-assistant-ytmusic-local.git music-assistant/provider
 ```
 
 ```yaml
@@ -112,6 +116,7 @@ mise run check-ma   # the provider in the latest official image (Docker)
 | `ytmusic_local/items.py` | Catalog items as Music Assistant media items |
 | `ytmusic_local/provider.py` | The Music Assistant side: methods it calls, events, Discover rows, Browse |
 | `ytmusic_local/discover.py` | Discover ranking, children's music (pure functions) |
+| `ytmusic_local/library_links.py` | Library artists and albums found on YouTube Music by their songs |
 | `ytmusic_local/shared.py` | One request for an item's details and its songs |
 | `ytmusic_local/library_*.py`, `lyrics.py`, `playlist_import.py` | Library copy, index, trash, covers, lyrics, playlist import |
 | `scripts/check-official-image.sh`, `check_ma_api.py` | Run the official image with the provider mounted, check the API it uses |

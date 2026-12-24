@@ -14,6 +14,7 @@ Blocking code: call it through asyncio.to_thread().
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -23,7 +24,8 @@ from typing import Any, Protocol
 OFFICIAL = "MUSIC_VIDEO_TYPE_ATV"
 # Country of the results. No language: "fr" empties the songs filter (ytmusicapi 1.12.3).
 LOCATION = "FR"
-TOP_SONGS = 25
+ARTIST_SONGS = 500  # at most: YouTube Music lists about 150
+ARTIST_RELEASES = 100  # at most of each kind, the newest
 _SAME_LENGTH_MAX_GAP = 2  # seconds
 _CHANNEL_ID_RE = re.compile(r"UC[\w-]{22}")  # YouTube channel IDs: "UC" and 22 characters
 # Songs asked to a search at least: some results are not official, and a page comes anyway.
@@ -39,6 +41,7 @@ class YTMusicClient(Protocol):
     def search(self, query: str, *, filter: str, limit: int) -> list[Json]: ...
     def get_watch_playlist(self, videoId: str, *, limit: int, radio: bool = False) -> Json: ...
     def get_artist(self, channelId: str) -> Json: ...
+    def get_artist_albums(self, channelId: str, params: str, *, limit: int) -> list[Json]: ...
     def get_user(self, channelId: str) -> Json: ...
     def get_album(self, browseId: str) -> Json: ...
     def get_playlist(self, playlistId: str, *, limit: int) -> Json: ...
@@ -96,12 +99,23 @@ class Song:
 
 
 @dataclass(frozen=True, slots=True)
+class Releases:
+    """The albums, or the singles, of an artist."""
+
+    listed: tuple[AlbumRef, ...]  # on the artist page: 10 at most, newest first
+    # The full list, when it is longer (see Catalog.artist_releases)
+    browse_id: str | None = None
+    params: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Artist:
     channel_id: str | None  # None: a guest credited without a channel, known by its name
     name: str
     thumbnail: str | None = None
     description: str | None = None
-    albums: tuple[AlbumRef, ...] = ()
+    songs_playlist: str | None = None
+    releases: tuple[Releases, ...] = ()  # albums, then singles
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +204,7 @@ class Catalog:
         return song
 
     def artist(self, channel_id: str) -> Artist:
-        """Return an artist with its albums and singles (its songs: top_songs).
+        """Return an artist (its songs: artist_songs, all its releases: artist_releases).
 
         A guest credited on a song without a channel gets its name as ID (items.py): it has
         no page on YouTube Music, so it comes back with its name alone.
@@ -198,13 +212,50 @@ class Catalog:
         if not _CHANNEL_ID_RE.fullmatch(channel_id):
             return Artist(None, channel_id)
         data = self._artist_page(channel_id)
+        name = data.get("name") or ""
+        credit = (ArtistRef(name, channel_id),)
         return Artist(
             channel_id=channel_id,
-            name=data.get("name") or "",
+            name=name,
             thumbnail=_thumbnail(data),
             description=data.get("description") or None,
-            albums=(*_releases(data, "albums"), *_releases(data, "singles")),
+            songs_playlist=(data.get("songs") or {}).get("browseId"),
+            releases=tuple(
+                Releases(
+                    _album_refs(section.get("results") or [], credit),
+                    section.get("browseId"),
+                    section.get("params"),
+                )
+                for section in (data.get("albums") or {}, data.get("singles") or {})
+            ),
         )
+
+    def artist_songs(self, artist: Artist) -> list[Song]:
+        """Return the official songs of an artist, the most played first."""
+        if not artist.songs_playlist:
+            return []
+        playlist = self.playlist(artist.songs_playlist.removeprefix("VL"), ARTIST_SONGS)
+        return [song for song in playlist.tracks if song.official]
+
+    def artist_releases(self, artist: Artist) -> list[AlbumRef]:
+        """Return the albums of an artist, then its singles, newest first."""
+        credit = (ArtistRef(artist.name, artist.channel_id),)
+        albums: list[AlbumRef] = []
+        for releases in artist.releases:
+            listed = releases.listed
+            if releases.browse_id and releases.params:
+                with contextlib.suppress(NotFound):  # else those of the page
+                    listed = _album_refs(
+                        _call(
+                            self._client.get_artist_albums,
+                            releases.browse_id,
+                            params=releases.params,
+                            limit=ARTIST_RELEASES,
+                        ),
+                        credit,
+                    )
+            albums.extend(listed)
+        return albums
 
     def new_releases(self, artists: Sequence[str], since: int) -> list[AlbumRef]:
         """Return the latest album and the latest single of these artists, from that year on.
@@ -218,27 +269,12 @@ class Catalog:
                 found = self.search_artists(name, 1)
                 if not found or found[0].name.casefold() != name.casefold():
                     continue
-                channel_id = found[0].channel_id
-                page = self._artist_page(channel_id) if channel_id else {}
+                artist = self.artist(found[0].channel_id or name)
             except NotFound:
                 continue
-            for kind in ("albums", "singles"):
-                for latest in _releases(page, kind)[:1]:
-                    if (latest.year or 0) >= since:
-                        releases.append(replace(latest, artists=(ArtistRef(name, channel_id),)))
+            for kind in artist.releases:
+                releases += [album for album in kind.listed[:1] if (album.year or 0) >= since]
         return releases
-
-    def top_songs(self, channel_id: str) -> list[Song]:
-        """Return the top official songs of an artist, none for a guest without a channel."""
-        if not _CHANNEL_ID_RE.fullmatch(channel_id):
-            return []
-        songs = self._artist_page(channel_id).get("songs") or {}
-        if songs_playlist := songs.get("browseId"):
-            # The artist page lists 5 songs without their length; its songs playlist has both.
-            top = self.playlist(songs_playlist.removeprefix("VL"), TOP_SONGS).tracks
-        else:
-            top = tuple(song for item in songs.get("results") or [] if (song := _song(item)))
-        return [song for song in top if song.official]
 
     def _artist_page(self, channel_id: str) -> Json:
         """Return the artist page, or only the name of a plain channel, which has none."""
@@ -409,10 +445,13 @@ def _is_recording_of(recording: Json, track: Json) -> bool:
     )
 
 
-def _releases(artist_page: Json, kind: str) -> list[AlbumRef]:
-    """Return the "albums" or the "singles" of an artist page, newest first."""
-    items = (artist_page.get(kind) or {}).get("results") or []
-    return [_album_ref(item, item["browseId"]) for item in items if item.get("browseId")]
+def _album_refs(items: list[Json], artists: tuple[ArtistRef, ...]) -> tuple[AlbumRef, ...]:
+    """Return the releases listed for an artist: YouTube Music leaves out whose they are."""
+    return tuple(
+        replace(_album_ref(item, item["browseId"]), artists=artists)
+        for item in items
+        if item.get("browseId")
+    )
 
 
 def _album_ref(item: Json, browse_id: str) -> AlbumRef:

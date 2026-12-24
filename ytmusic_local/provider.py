@@ -9,6 +9,8 @@ Reads YouTube Music through catalog.Catalog and plays songs from audio.AudioSour
   of the library;
 - YouTube Music's Explore page (moods, genres, charts) in Browse and in two Discover rows;
 - library images pointing to moved files removed every hour (library_images);
+- the artists and albums of the library linked to YouTube Music, so their pages show all
+  their songs (library_links);
 - the music folder re-read every hour (Music Assistant does it every 12 hours).
 """
 
@@ -27,6 +29,8 @@ from pathlib import Path
 from typing import Any
 
 from music_assistant.controllers.cache import use_cache
+from music_assistant.controllers.music.media.albums import AlbumsController
+from music_assistant.controllers.music.media.artists import ArtistsController
 from music_assistant.helpers.json import serialize_to_json
 from music_assistant.helpers.process import check_output
 from music_assistant.models.music_provider import MusicProvider
@@ -74,6 +78,7 @@ from .discover import (
 from .items import EXPLORE, Items, explore_target
 from .library_export import LibraryFolder
 from .library_images import without_missing_images
+from .library_links import LocalSong, find_album, find_artist
 from .library_trash import move_to_trash, purge_trash, remove_from_playlists
 from .playlist_import import Job, PlaylistImporter
 from .shared import SharedReads
@@ -123,6 +128,11 @@ EXPLORE_ROWS = {
     "explore_moods": ("Humeurs et moments", "Playlists de YouTube Music", "mdi-weather-night"),
     "explore_charts": ("Classements France", "Clips et artistes du moment", "mdi-chart-line"),
 }
+# Local artists and albums linked to YouTube Music, so their pages show all their songs.
+LINK_DELAY = 300  # seconds after start, then every LINK_INTERVAL for the new ones
+LINK_INTERVAL = 3600
+LINK_PAUSE = 2  # seconds between two items: stay polite with YouTube Music
+LINK_RETRY = 30 * DAY  # an item without a match is searched again after that
 IMAGES_CLEANUP_DELAY = 120  # seconds after start, then every IMAGES_CLEANUP_INTERVAL
 IMAGES_CLEANUP_INTERVAL = 3600
 # Music Assistant re-reads the music folder every 12 hours only: files changed meanwhile (beets
@@ -152,6 +162,14 @@ class YTMusicLocalProvider(MusicProvider):
     def is_streaming_provider(self) -> bool:
         return True
 
+    @property
+    def supported_media_types(self) -> set[MediaType]:
+        """What search() finds. By default only the types of a synced library, this one has none.
+
+        Music Assistant skips a provider without the type when it links the library's items.
+        """
+        return {MediaType.TRACK, MediaType.ARTIST, MediaType.ALBUM, MediaType.PLAYLIST}
+
     async def handle_async_init(self) -> None:
         yt_dlp = await self._load_yt_dlp()
         ytmusicapi = await asyncio.to_thread(importlib.import_module, "ytmusicapi")
@@ -166,6 +184,7 @@ class YTMusicLocalProvider(MusicProvider):
         )
         self._shared = SharedReads(SHARED_READ_SECONDS)
         self._kids = KidsMusic(self._kids_music())
+        self._linking = False  # see _link_library
         self._exported: set[str] = set()  # video IDs copied (or being copied) this session
         self._copy_lock = asyncio.Lock()
         self._discover_rows: dict[str, list[Track]] | None = None
@@ -178,6 +197,11 @@ class YTMusicLocalProvider(MusicProvider):
             await self._start_library_features(self._library_dir)
         self._spawn(
             self._run_regularly("New releases", self._read_new_releases, RELEASES_DELAY, DAY)
+        )
+        self._spawn(
+            self._run_regularly(
+                "Links to YouTube Music", self._link_library, LINK_DELAY, LINK_INTERVAL
+            )
         )
 
     async def unload(self, is_removed: bool = False) -> None:
@@ -233,11 +257,17 @@ class YTMusicLocalProvider(MusicProvider):
     @use_cache(DAY)
     async def get_artist_albums(self, prov_artist_id: str) -> list[Album]:
         artist = await self._artist(prov_artist_id)
-        return [self._items.album(album) for album in artist.albums]
+        albums = await self._read(self._catalog.artist_releases, artist)
+        return [self._items.album(album) for album in albums]
 
     @use_cache(DAY)
     async def get_artist_toptracks(self, prov_artist_id: str) -> list[Track]:
-        return self._items.songs(await self._read(self._catalog.top_songs, prov_artist_id))
+        """All the songs of the artist, the most played first."""
+        artist = await self._artist(prov_artist_id)
+        return self._items.songs(await self._read(self._catalog.artist_songs, artist))
+
+    async def get_artist_tracks(self, prov_artist_id: str) -> list[Track]:
+        return await self.get_artist_toptracks(prov_artist_id)
 
     @use_cache(7 * DAY)
     async def get_album(self, prov_album_id: str) -> Album:
@@ -250,7 +280,7 @@ class YTMusicLocalProvider(MusicProvider):
         tracks = [self._items.track(song) for song in album.tracks]
         for number, track in enumerate(tracks, start=1):
             track.track_number = number
-        if tracks:  # an album just opened: often played from its first song
+        if tracks and not self._linking:  # an album just opened: often played from its first song
             self._audio.prefetch_soon(tracks[0].item_id)
         return tracks
 
@@ -336,12 +366,12 @@ class YTMusicLocalProvider(MusicProvider):
                 if position is None or not (item := queues.get_next_item(queue.queue_id, position)):
                     break
                 position = item.queue_item_id
-                if (video_id := self._video_id(item.media_item)) and video_id not in upcoming:
+                if (video_id := self._own_id(item.media_item)) and video_id not in upcoming:
                     upcoming.append(video_id)
         return upcoming
 
-    def _video_id(self, item: Any) -> str | None:
-        """Video ID of a media item (of this provider, or of the library) played by this instance."""
+    def _own_id(self, item: Any) -> str | None:
+        """ID of a media item (of this provider, or of the library) at this instance, if any."""
         for mapping in getattr(item, "provider_mappings", None) or ():
             if mapping.provider_instance == self.instance_id:
                 return str(mapping.item_id)
@@ -493,7 +523,7 @@ class YTMusicLocalProvider(MusicProvider):
         for track in tracks:
             if any(m.provider_domain == LOCAL_FILES for m in track.provider_mappings):
                 continue  # already a library file: no need to ask YouTube Music
-            video_id = self._video_id(track)
+            video_id = self._own_id(track)
             if video_id and video_id not in self._exported:
                 self._exported.add(video_id)
                 video_ids.append(video_id)
@@ -608,6 +638,68 @@ class YTMusicLocalProvider(MusicProvider):
         providers = [p.instance_id for p in self.mass.music.providers if p.domain == LOCAL_FILES]
         if providers:
             await self.mass.music.start_sync(providers=providers)
+
+    async def _link_library(self) -> None:
+        """Link the library's artists and albums to YouTube Music, those not linked yet.
+
+        The page of a local artist or album only lists the local files until it is linked, and
+        Music Assistant only searches the links when an item is refreshed by hand. A link
+        downloads nothing and adds no song to the library.
+        """
+        linked = searched = 0
+        for media_type, controller in (
+            (MediaType.ARTIST, self.mass.music.artists),
+            (MediaType.ALBUM, self.mass.music.albums),
+        ):
+            items = [item async for item in controller.iter_library_items()]
+            for item in items:
+                key = f"link_searched.{media_type.value}.{item.item_id}"
+                if self._own_id(item) or await self.mass.cache.get(key, provider=self.instance_id):
+                    continue
+                self._linking = True
+                try:
+                    linked += await self._link(media_type, controller, str(item.item_id))
+                except Exception as err:  # noqa: BLE001 - searched again at the next run
+                    self.logger.debug("%s not linked: %s", item.name, err)
+                else:
+                    searched += 1
+                    await self.mass.cache.set(
+                        key, True, expiration=LINK_RETRY, provider=self.instance_id, persistent=True
+                    )
+                finally:
+                    self._linking = False
+                await asyncio.sleep(LINK_PAUSE)
+        if searched:
+            self.logger.info("%d of %d artists and albums linked", linked, searched)
+
+    async def _link(
+        self,
+        media_type: MediaType,
+        controller: ArtistsController | AlbumsController,
+        item_id: str,
+    ) -> bool:
+        """Link one item of the library: by Music Assistant, else by the songs it holds."""
+        await self.mass.music.match_providers(media_type, item_id)
+        item = await controller.get_library_item(item_id)
+        if self._own_id(item):
+            return True
+        copy = await self._find_copy(item)
+        return copy is not None and bool(
+            await controller.add_unclaimed_provider_mappings(item_id, copy.provider_mappings)
+        )
+
+    async def _find_copy(self, item: Artist | Album) -> Artist | Album | None:
+        music = self.mass.music
+        if isinstance(item, Artist):
+            songs = _local_songs(await music.artists.tracks(item.item_id, "library"))
+            artist = await self._read(find_artist, self._catalog, item.name, songs)
+            return self._items.artist(artist) if artist else None
+        songs = _local_songs(
+            await music.albums.tracks(item.item_id, "library", in_library_only=True)
+        )
+        credited = item.artists[0].name if item.artists else ""
+        album = await self._read(find_album, self._catalog, credited, item.name, songs)
+        return self._items.album(album) if album else None
 
     async def _run_regularly(
         self,
@@ -836,7 +928,7 @@ class YTMusicLocalProvider(MusicProvider):
         song_keys: set[str] = set()
         artists: set[str] = set()
         async for track in self.mass.music.tracks.iter_library_items():
-            if video_id := self._video_id(track):
+            if video_id := self._own_id(track):
                 video_ids.add(video_id)
             for artist in track.artists:
                 artists.add(normalize(artist.name))
@@ -871,3 +963,11 @@ class YTMusicLocalProvider(MusicProvider):
         value = self.config.get_value(config.CACHE_MAX_MB)
         megabytes = int(str(value)) if value is not None else config.DEFAULT_CACHE_MAX_MB
         return megabytes * 1024 * 1024 or None
+
+
+def _local_songs(tracks: list[Track]) -> list[LocalSong]:
+    return [
+        LocalSong(track.artists[0].name, track.name, track.duration or 0)
+        for track in tracks
+        if track.artists
+    ]

@@ -16,6 +16,7 @@ SUPPORTED_FEATURES = {
     ProviderFeature.SEARCH,
     ProviderFeature.ARTIST_ALBUMS,
     ProviderFeature.ARTIST_TOPTRACKS,
+    ProviderFeature.ARTIST_TRACKS,
     ProviderFeature.SIMILAR_TRACKS,
     ProviderFeature.RECOMMENDATIONS,  # Discover rows
     ProviderFeature.BROWSE,  # YouTube Music's Explore page: moods, genres, charts
